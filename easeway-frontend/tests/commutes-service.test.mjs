@@ -91,6 +91,17 @@ test('PATCH maps all editable form fields and uses the returned saved values', a
   assert.equal(commute.estimatedDurationSeconds, record.estimated_duration_seconds);
 });
 
+test('changing travel mode returns the newly saved mode and refreshed estimate', async () => {
+  globalThis.fetch = async (url, options) => {
+    requests.push({ url, ...options });
+    return Response.json({ ...record, travel_mode: 'walk', estimated_duration_seconds: 6000 });
+  };
+  const commute = await updateCommute('42', { travelMode: 'walking' });
+  assert.deepEqual(JSON.parse(requests[0].body), { travel_mode: 'walk' });
+  assert.equal(commute.travelMode, 'walking');
+  assert.equal(commute.estimatedDurationSeconds, 6000);
+});
+
 test('signed-out reads and updates fail before making HTTP requests', async () => {
   globalThis.__commuteTestAuth.data.session = null;
   await assert.rejects(getCommute('42'), /Sign in/);
