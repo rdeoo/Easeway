@@ -113,6 +113,16 @@ destination or travel mode refreshes the estimate the same way.
 python -m unittest discover -s tests -v
 ```
 
+### Continuous integration
+
+The [test workflow](../.github/workflows/tests.yml) runs when a pull request
+targeting `development` is opened, updated with new commits, or reopened.
+It has three independent jobs: frontend unit tests, backend unit tests, and
+backend-only coverage. Download the `backend-coverage` artifact from the
+workflow run for the XML report and browsable HTML report (open `index.html`).
+The coverage summary is also printed in the job log. No live API credentials
+or database are required.
+
 ### Location autocomplete and verification
 
 The backend exposes two Google Places endpoints:

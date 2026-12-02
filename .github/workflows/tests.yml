@@ -1,0 +1,71 @@
+name: Tests
+
+on:
+  pull_request:
+    branches: [development]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  frontend-tests:
+    name: Frontend unit tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: easeway-frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: easeway-frontend/package-lock.json
+      - run: npm ci
+      - run: npm test
+
+  backend-tests:
+    name: Backend unit tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: easeway-backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: easeway-backend/requirements.txt
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -v
+
+  backend-coverage:
+    name: Backend coverage reports
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: easeway-backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: easeway-backend/requirements.txt
+      - run: python -m pip install -r requirements.txt coverage
+      - run: python -m coverage run --source=app -m unittest discover -s tests -v
+      - name: Generate coverage reports
+        run: |
+          python -m coverage report -m
+          python -m coverage xml -o coverage.xml
+          python -m coverage html -d htmlcov
+      - name: Upload backend coverage reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: |
+            easeway-backend/coverage.xml
+            easeway-backend/htmlcov/
+          if-no-files-found: error
