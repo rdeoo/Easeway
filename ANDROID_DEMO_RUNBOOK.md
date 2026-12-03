@@ -81,6 +81,11 @@ A fresh commute typically reports `source: google`. To demonstrate history-based
 
 ## Rebuild only if needed
 
+On a fresh checkout, set `FIREBASE_ANDROID_CONFIG` to the full path of the
+`google-services.json` downloaded for `com.easeway.demo` from Firebase. The
+build commands below copy it to the two ignored locations used by Expo and
+Gradle. On this laptop you can keep using the local copies already in place.
+
 Use this if the app was removed or you changed native dependencies or configuration. Android Studio should already have the emulator running. Stop Metro in Terminal B first. These settings reproduce the successful **local** debug build on this laptop. The Easeway SDK directory uses Ninja 1.12.1 to avoid the Windows Worklets path-length error; the build used Platform 37, Build Tools 37.0.0, NDK 27.1.12297006, CMake 3.22.1, and Android Studio's bundled Java.
 
 ```powershell
@@ -91,6 +96,10 @@ $env:JAVA_HOME = "$env:ProgramFiles\Android\Android Studio\jbr"
 $env:Path = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\platform-tools;$env:Path"
 $env:EXPO_PUBLIC_API_URL = "http://10.0.2.2:8000"
 adb devices -l
+if ($env:FIREBASE_ANDROID_CONFIG) {
+    Copy-Item -LiteralPath $env:FIREBASE_ANDROID_CONFIG -Destination .\google-services.json -ErrorAction Stop
+    Copy-Item -LiteralPath .\google-services.json -Destination .\android\app\google-services.json -ErrorAction Stop
+}
 npx.cmd expo run:android --device emulator-5554 --no-bundler
 ```
 
