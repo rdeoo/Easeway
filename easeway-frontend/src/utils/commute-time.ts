@@ -1,4 +1,4 @@
-import type { Commute } from '../services/commutes';
+import type { Commute, SavedEstimate } from '../services/commutes';
 
 export function toMinutes(hhmm: string) {
   const [hours, minutes] = hhmm.split(':').map(Number);
@@ -44,24 +44,49 @@ export function departureBefore(arrival: Date, durationSeconds: number, bufferMi
   );
 }
 
-// The next scheduled trip whose departure (or arrival, without an estimate) is not yet past.
-export function nextTrip(commute: Commute, now: Date): Trip | null {
-  const [hours, minutes] = commute.arrivalTime.split(':').map(Number);
-  for (let offset = 0; offset <= 8; offset += 1) {
-    const arrival = new Date(
-      now.getFullYear(), now.getMonth(), now.getDate() + offset, hours, minutes,
-    );
-    const weekday = ((arrival.getDay() + 6) % 7) + 1; // Monday=1
-    if (!commute.days.includes(weekday)) continue;
-    const departure = commute.estimatedDurationSeconds === null ? null
-      : departureBefore(arrival, commute.estimatedDurationSeconds, commute.bufferMinutes);
-    // A departure stays current until its minute has fully passed.
-    if ((departure ?? arrival).getTime() + MINUTE_MS > now.getTime()) {
-      return { arrival, departure };
-    }
+
+// Older Android images still turn Vancouver clocks back in November 2026.
+// Use Vancouver's permanent UTC-7 rule from the March transition onward.
+const permanentPacificTime = Date.UTC(2026, 2, 8, 10);
+const zoneAt = (date: Date) => +date >= permanentPacificTime ? 'Etc/GMT+7' : 'America/Vancouver';
+const historicalCalendar = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Vancouver', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+export const stamp = (d: Date) => d.toLocaleString('en-CA', {
+  timeZone: zoneAt(d), weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+});
+export function vancouverPickerDate(date: Date) {
+  return new Date(wallTime(date));
+}
+
+// A UTC picker value represents Vancouver calendar fields, ready to convert to an instant.
+export function vancouverInstant(local: Date) {
+  // Use the pre-transition offset for a repeated or skipped Vancouver hour.
+  const probe = new Date(local.getTime() + 7 * 3600000);
+  const offset = wallTime(probe) - probe.getTime();
+  let arrival = new Date(local.getTime() - offset);
+  if (wallTime(arrival) < local.getTime()) arrival = new Date(arrival.getTime() + 3600000);
+  return arrival;
+}
+function wallTime(date: Date) {
+  if (+date >= permanentPacificTime) return +date - 7 * 3600000;
+  const parts = Object.fromEntries(historicalCalendar.formatToParts(date).map(p => [p.type, p.value]));
+  return Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute);
+}
+export function scheduledTrip(commute: Commute, now: Date, todayOnly = false): Trip | null {
+  const local = new Date(wallTime(now));
+  local.setUTCHours(0, toMinutes(commute.arrivalTime), 0, 0);
+  for (let day = 0; day <= (todayOnly ? 0 : 7); day++, local.setUTCDate(local.getUTCDate() + 1)) {
+    if (!commute.days.includes(local.getUTCDay() || 7)) continue;
+    const arrival = vancouverInstant(local);
+    if (!todayOnly && arrival <= now) continue;
+    return { arrival, departure: commute.estimatedDurationSeconds === null ? null
+      : departureBefore(arrival, commute.estimatedDurationSeconds, commute.bufferMinutes) };
   }
   return null;
 }
+export const nextTrip = scheduledTrip;
 
 // Traffic-aware estimates start 2x the no-traffic duration before departure, at most 1 hour.
 export function trafficWindowStart(departure: Date, staticDurationSeconds: number) {
@@ -74,4 +99,28 @@ export function isInTrafficWindow(trip: Trip | null, staticDurationSeconds: numb
   const time = now.getTime();
   return time >= trafficWindowStart(trip.departure, staticDurationSeconds).getTime()
     && time < trip.departure.getTime() + MINUTE_MS;
+}
+
+export function inRecommendationWindow(now: number, arrival: number, leave: number, travelMs: number) {
+  return now < arrival && now >= leave - Math.min(TRAFFIC_WINDOW_MAX_MS, 2 * travelMs);
+}
+
+export function commuteRows(commutes: Commute[], estimates: Record<string, SavedEstimate>, now: Date,
+  todayOnly: boolean, isTracking: (id: string) => boolean) {
+  const localDay = (date: Date) => Math.floor(wallTime(date) / 86400000);
+  const today = localDay(now);
+  return commutes.flatMap(commute => {
+    const active = isTracking(commute.id);
+    const trip = scheduledTrip(commute, now, todayOnly) ?? (active ? nextTrip(commute, now) : null);
+    if (!trip) return [];
+    const cached = estimates[commute.id];
+    const estimate = cached && Date.parse(cached.arrival_at) === trip.arrival.getTime() ? cached : undefined;
+    const departure = estimate ? new Date(estimate.leave_at) : trip.departure;
+    const elapsed = trip.arrival <= now;
+    const todayArrival = localDay(trip.arrival) === today;
+    return [{ commute, active, trip, estimate, departure, elapsed, todayArrival }];
+  }).sort((a, b) => Number(b.active) - Number(a.active) || Number(a.elapsed) - Number(b.elapsed)
+    || Number(b.todayArrival) - Number(a.todayArrival)
+    || +(a.departure ?? a.trip.arrival) - +(b.departure ?? b.trip.arrival)
+    || a.commute.id.localeCompare(b.commute.id));
 }

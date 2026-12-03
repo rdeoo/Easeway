@@ -1,11 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { clearTripEstimates, readTrip, rememberTripEstimate } from '../lib/trip-storage';
+import { TRIP_ESTIMATE_WINDOW_MS } from '../utils/trip-record';
 import { useAuth } from './AuthContext';
 import type { Feedback } from '../components/ui';
-import { createCommute, getCommute, listCommutes, removeCommute, updateCommute, type Commute, type NewCommute } from '../services/commutes';
+import { createCommute, getCommuteEstimate, type SavedEstimate, getCommute, listCommutes, removeCommute, updateCommute, type Commute, type NewCommute } from '../services/commutes';
 export type { Commute, TravelMode } from '../services/commutes';
 export { toMinutes, formatTime, departureMinutes } from '../utils/commute-time';
 
 type CommuteStore = {
+  estimates: Record<string, SavedEstimate>;
+  refreshEstimate: (id: string, signal: AbortSignal) => Promise<SavedEstimate>;
   commutes: Commute[];
   loading: boolean;
   error: string | null;
@@ -29,6 +33,28 @@ export function CommuteProvider({ children }: { children: ReactNode }) {
 }
 
 function UserCommuteProvider({ children, userId }: { children: ReactNode; userId?: string }) {
+  const [estimates, setEstimates] = useState<Record<string, SavedEstimate>>({});
+  const revisions = useState(() => new Map<string, number>())[0];
+  const invalidate = (id: string) => {
+    revisions.set(id, (revisions.get(id) ?? 0) + 1);
+    setEstimates(current => { const next = { ...current }; delete next[id]; return next; });
+    if (userId) {
+      try { clearTripEstimates(userId, id); } catch { /* Optional on-device history. */ }
+    }
+  };
+  const refreshEstimate = useCallback(async (id: string, signal: AbortSignal) => {
+    const revision = (revisions.get(id) ?? 0) + 1;
+    revisions.set(id, revision);
+    const result = await getCommuteEstimate(id, signal);
+    if (!signal.aborted && revisions.get(id) === revision) {
+      setEstimates(old => ({ ...old, [id]: result }));
+      if (userId && result.google_eta_minutes > 0
+        && Math.abs(Date.parse(result.leave_at) - result.fetchedAt) <= TRIP_ESTIMATE_WINDOW_MS) {
+        try { rememberTripEstimate(userId, id, result); } catch { /* Keep displaying the current estimate. */ }
+      }
+    }
+    return result;
+  }, [revisions, userId]);
   const [commutes, setCommutes] = useState<Commute[]>([]);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [loading, setLoading] = useState(Boolean(userId));
@@ -64,19 +90,23 @@ function UserCommuteProvider({ children, userId }: { children: ReactNode; userId
   }, []);
   const editCommute = async (id: string, changes: Partial<NewCommute>) => {
     setFeedback(null);
+    if (userId && readTrip(userId, id)) throw new Error('Resolve the saved trip draft before editing.');
     const saved = await updateCommute(id, changes);
+    invalidate(id);
     setCommutes(current => current.map(commute => commute.id === id ? saved : commute));
     setFeedback({ text: 'Commute updated successfully.', tone: 'success' });
   };
   const deleteCommute = async (id: string) => {
     setFeedback(null);
+    if (userId && readTrip(userId, id)) throw new Error('Resolve the saved trip draft before deleting.');
     await removeCommute(id);
+    invalidate(id);
     setCommutes(current => current.filter(commute => commute.id !== id));
     setFeedback({ text: 'Commute deleted successfully.', tone: 'success' });
   };
   return (
     <Context.Provider value={{
-      commutes, loading, error, feedback, setFeedback, retry: () => {
+      estimates, refreshEstimate, commutes, loading, error, feedback, setFeedback, retry: () => {
         setLoading(true);
         setError(null);
         setAttempt(current => current + 1);

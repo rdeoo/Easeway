@@ -28,7 +28,7 @@ const hooks = registerHooks({
     return nextLoad(url, context);
   },
 });
-const { getCommute, updateCommute, listCommutes, removeCommute } = await import(serviceUrl);
+const { recordTrip, getCommuteEstimate, getCommute, updateCommute, listCommutes, removeCommute } = await import(serviceUrl);
 const originalFetch = globalThis.fetch;
 const originalApiUrl = process.env.EXPO_PUBLIC_API_URL;
 const record = {
@@ -154,4 +154,38 @@ test('deletion always requests the authenticated backend and propagates failures
   assert.equal(requests[0].headers.Authorization, 'Bearer test-token');
   globalThis.fetch = async () => new Response(null, { status: 204 });
   await removeCommute('42');
+});
+
+test('estimate preserves authoritative departure for every backend source', async () => {
+  for (const source of ['google', 'ratio', 'model']) {
+    const payload = { commute_id: 42, arrival_at: '2026-12-03T08:30:00-08:00',
+      leave_at: '2026-12-03T07:49:00-08:00', buffer_minutes: 5,
+      predicted_minutes: 36, google_eta_minutes: 30, source };
+    globalThis.fetch = async (url, options) => {
+      assert.ok(url.endsWith('/commutes/42/estimate'));
+      assert.equal(options.headers.Authorization, 'Bearer test-token');
+      return Response.json(payload);
+    };
+    const { fetchedAt, ...estimate } = await getCommuteEstimate('42', new AbortController().signal);
+    assert.deepEqual(estimate, payload);
+    assert.ok(fetchedAt > 0);
+  }
+});
+
+test('completed trip requires confirmed 201 and matching account, preserves departure snapshot', async () => {
+  globalThis.__commuteTestAuth.data.session.user = {id:'demo'};
+  const payload = {commute_id:19, departure_time:'2026-12-03T08:00:00Z', arrival_time:'2026-12-03T08:05:00Z', api_eta_minutes:7, predicted_minutes:5};
+  let status = 201, calls = 0;
+  globalThis.fetch = async (url, options) => {
+    calls++;
+    assert.ok(url.endsWith('/commute-trips'));
+    assert.deepEqual(JSON.parse(options.body),payload);
+    assert.equal(options.headers.Authorization,'Bearer test-token');
+    return Response.json({id:100,commute_id:19,actual_minutes:5,status:'completed'},{status});
+  };
+  assert.equal((await recordTrip('demo', payload)).actual_minutes,5);
+  status = 200;
+  await assert.rejects(recordTrip('demo',payload));
+  await assert.rejects(recordTrip('different',payload));
+  assert.equal(calls,2);
 });

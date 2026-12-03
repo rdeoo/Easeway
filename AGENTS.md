@@ -1,18 +1,12 @@
-# AGENTS.md — Easeway project instructions for AI coding agents
+# AGENTS.md — Easeway Sprint 3 and final product demonstration
 
-> Place this file at the **Git repository root** as `AGENTS.md` (next to `easeway-frontend/` and `easeway-backend/`). This document reflects the uploaded Sprint 2 code snapshot and planning documents reviewed on 2026-11-12. It does not authorize implementation of any backlog item. Existing `easeway-frontend/AGENTS.md` contains Expo-specific instructions; read both when working in that directory.
+> Place at the Git repository root, beside `easeway-frontend/` and `easeway-backend/`. Supersedes the Sprint 2 root instructions using the development ZIP (commit `f1f24aba849f1b437f53aa5e5f4ab1b63a01fe7e`, December 3, 2026), the nine Sprint 3 TODO cards, the five high-level epics, and Project Fair Student Instructions. Read the existing `easeway-frontend/AGENTS.md` as well. This file is a plan, not permission to implement all tasks, edit Trello, or modify teammate-owned systems. Verify the current working tree before acting.
 
-## 1. Project purpose and sources of truth
+## 1. Purpose and sources of truth
 
-Easeway is a recurring-commute planning application for people with fixed arrival commitments. Its purpose is **when to leave**, not turn-by-turn navigation. A user saves a named origin, destination, arrival time, recurring days, travel mode, and buffer. Google Routes provides ETA data; the app shows an estimated departure recommendation. Longer-term aspirations include personalized trip-history predictions, proactive traffic alerts, and notifications.
+Easeway helps people with fixed recurring commitments decide **when to leave**, not navigate turn by turn. Users register, save commutes with origin, destination, recurring days, travel mode, required arrival time and buffer, receive personalized departure recommendations and proactive reminders, and record actual trip durations so future estimates can improve.
 
-Before implementation, inspect in this order:
-1. The **current source code and tests** for actual behavior.
-2. The task's **current Trello card** for scope, assignee, and acceptance criteria. Treat statuses as project-management data, not proof that code works.
-3. The team's Sprint 2 planning / HLD and API contract for intended architecture.
-4. Existing frontend `AGENTS.md`, README files, and toolchain manifests.
-
-When these disagree, **report the discrepancy and ask for a design decision**. Do not silently rewrite code to match old plans or present planned capabilities as implemented.
+Inspect in this order: current source/tests; current Trello task and acceptance criteria; agreed team API/design decisions; nested AGENTS.md and manifests/README. If these conflict, explain the discrepancy and request a decision. Trello board: https://trello.com/b/gXwQIpto/comp-7082-project-management (read-only unless separately authorized). Code presence is not live verification. The final fair requires a working software scenario, honest disclosure of simulated/incomplete features, and a backup recording; do not trade a reliable core workflow for speculative features.
 
 ## 2. Developer authority — non-negotiable collaboration style
 
@@ -28,58 +22,108 @@ When these disagree, **report the discrepancy and ask for a design decision**. D
 
 **Small-task contract:** A request such as "conditionally show an empty email message on the login screen" means changing only the relevant login form component and existing local behavior, unless the developer approves more. Explain any necessary extra change before making it. Showing a proposal or Git diff does not authorize unrequested edits.
 
-## 3. Actual repository map (Sprint 2 ZIP)
+## 3. Repository and established stack
 
-```
-repository-root/
-├── AGENTS.md                  # this file, at repo root
-├── easeway-frontend/
-│   ├── AGENTS.md              # existing Expo-specific rules; retain it
-│   ├── package.json           # Expo SDK 57, React Native, TypeScript
-│   ├── src/app/               # Expo Router screens
-│   │   ├── login.tsx, register.tsx, index.tsx, _layout.tsx
-│   │   └── commutes/index.tsx, add.tsx, [id].tsx
-│   ├── src/components/        # shared UI, authentication form, place field
-│   ├── src/context/           # AuthContext and CommuteContext
-│   ├── src/lib/               # Supabase client and platform storage
-│   ├── src/services/          # API client, commutes, maps and places
-│   ├── src/utils/commute-time.ts
-│   └── tests/commute-time.test.mjs
-└── easeway-backend/
-    ├── app/main.py
-    ├── app/core/             # auth, config, database
-    ├── app/models/           # Commute SQLAlchemy model
-    ├── app/schemas/          # Pydantic request/response contracts
-    ├── app/routers/          # /commutes, /maps, /places
-    ├── app/services/         # Google Routes/Places wrappers
-    ├── tests/                # unittest/TestClient tests
-    └── api_contract_readable.md
-```
+- Frontend: React Native, Expo SDK 57, TypeScript, Expo Router; `src/app/` for screens (`login.tsx`, `register.tsx`, `_layout.tsx`, `commutes/index.tsx`, `commutes/add.tsx`, `commutes/[id].tsx`); `src/components/` reusable UI; `src/context/AuthContext.tsx` and `CommuteContext.tsx`; `src/lib/` Supabase and platform storage; `src/services/{api,commutes,maps,places}.ts`; `src/utils/commute-time.ts`; `tests/*.test.mjs`.
+- Backend: Python, FastAPI, Pydantic, SQLAlchemy, Supabase PostgreSQL; `app/main.py`, `app/core/`, `app/models/`, `app/schemas/`, `app/routers/`, `app/services/`, `app/ml/dataset.py`, `scripts/{seed_trips,build_dataset,train_model}.py`, `tests/`. Tim owns the backend prediction, trip and reminder implementations. Scott's existing UI and traffic behavior should be extended minimally, not rebuilt.
+- Auth: Supabase Auth issues bearer access tokens; FastAPI `get_current_user_id` verifies identity. Reuse the current session/access-token mechanism and `apiRequest`; never accept client-supplied user IDs as authorization. Keep Google Maps credentials and database connection strings on the backend. `expo-sqlite` already supplies native localStorage for authentication; consider it for user-scoped trip state after approval. Do not put secrets in public Expo variables.
+- Google Routes and Places run through FastAPI. Preserve traffic-unaware saved baseline vs fresh Google ETA vs personalized predicted minutes. No new ML or notification scheduler in the frontend. No new folder/dependency without justification and approval.
+- Existing Expo-specific AGENTS.md requires checking matching SDK documentation before using Expo/native APIs and using `npx expo install` for SDK-compatible dependencies. SDK 57: https://docs.expo.dev/versions/v57.0.0/sdk/notifications/ ; setup: https://docs.expo.dev/push-notifications/push-notifications-setup/ ; response handling: https://docs.expo.dev/push-notifications/receiving-notifications/ .
 
-Use the real file names and existing patterns. Do not invent a new service or folder when a small change to an existing one is adequate.
+## 4. Current code contracts and verified static findings
 
-## 4. Established stack and ownership boundaries
+| Method/path | Contract / implementation |
+|---|---|
+| GET/POST `/commutes`, GET/PATCH/DELETE `/commutes/{id}` | Authenticated, user-scoped saved commutes. POST stores Google traffic-unaware `estimated_duration_seconds`. PATCH now uses `CommuteUpdate` and excludes unset fields. Delete may return 409 for referenced trips. |
+| GET `/commutes/{id}/estimate` | Authenticated `EstimateRead`: `commute_id` (integer), `arrival_at`, `leave_at` (timezone-aware ISO datetimes), `google_eta_minutes`, `predicted_minutes`, `source` (`model`, `ratio`, `google`), `buffer_minutes`. Backend owns the final calculation. |
+| POST `/commute-trips` | Authenticated `TripCreate`: `commute_id` integer, `departure_time`, `arrival_time` timezone-aware, optional `api_eta_minutes`, `predicted_minutes` integers (0–1440). Backend calculates rounded `actual_minutes`, status `completed`; returns 201 `TripRead` with ID and timestamps. Requires elapsed time >= 1 minute, <= 24 hours, arrival no more than 5 minutes ahead. No GET history or start endpoint in this ZIP. |
+| POST `/devices/push-token` | Authenticated `{ "token": "ExponentPushToken[...]" }` or `ExpoPushToken[...]`; 200/201, existing token is reused or reassigned to current user. No deregister endpoint in ZIP. |
+| POST `/dev/commutes/{id}/test-reminder` | Authenticated, enabled only by `ENABLE_DEV_ENDPOINTS=true`; sends real push immediately using `build_estimate`, ignoring scheduler window/log. Response: `message`, `leave_at`, `devices`, `sent`, `errors`. A push ticket is not proof of phone delivery. |
+| POST `/maps/estimate`, GET `/places/autocomplete`, GET `/places/details`, GET `/health` | Existing integrations; do not replace the creation or place selection flow. |
 
-- **Frontend:** Expo / React Native / TypeScript / Expo Router. Keep navigation in `src/app/`, components in `src/components/`, shared state in contexts, and HTTP calls in `src/services/`. Do not make new network calls from presentation components if the existing service can be extended.
-- **Backend:** Python / FastAPI / Pydantic / SQLAlchemy / PostgreSQL on Supabase. Routers handle HTTP and validation; services handle business integrations; models and persistence belong in the backend. Follow the current code's actual conventions.
-- **Auth:** Supabase Auth runs in the frontend and issues sessions/access tokens. The frontend passes an access token with authenticated FastAPI requests. `get_current_user_id` verifies it with Supabase and the backend derives the user ID. Never trust client-supplied `user_id` for authorization. Do not switch to a backend-issued JWT model without human approval.
-- **Routing:** Google Places and Google Routes calls go through FastAPI; keep Google API keys on the backend. Current route endpoint is **`POST /maps/estimate`**, not `/routes/estimate`. Current creation flow stores a **traffic-unaware** estimate; the detail screen can request a **traffic-aware** estimate. Preserve the distinction between saved baseline ETA and fresh traffic ETA.
-- **Data and security:** Supabase Postgres stores commutes, but the uploaded repo has no checked-in migration/RLS definitions; do not assume RLS is verified. Real database policy changes require explicit approval and independent checks. Never put a service-role key or database URL in Expo public environment variables.
-- **Team ownership:** When a task overlaps another developer's API client, backend, or recommendation UI, propose a minimal integration point and coordinate rather than modifying their scope unasked.
+- `app/services/estimates.py` calls Google for estimated departure, uses `predict_minutes`, then computes `leave_at = arrival_at - predicted_minutes - buffer_minutes`. Use response values as-is; never subtract buffer twice or calculate a competing final departure. `departure.py` picks next future **arrival** in `America/Vancouver`; backend Sunday=0..Saturday=6, UI Monday=1..Sunday=7 (mapping in `services/commutes.ts`). UI travel modes `driving|transit|walking|bicycling`, backend `drive|transit|walk|bike`, Maps `drive|transit|walk|bicycle`. Potential backend bug: `build_estimate` passes `bike` directly to the Maps wrapper, which accepts `bicycle`; coordinate minimal correction with Tim and test non-driving modes. Keep the demo driving.
+- `CommuteContext` is keyed by user ID; loads active saved records, updates after CRUD, and has `loadCommute`. Details fetch the real saved record on focus. Default commute fixtures exist but are no longer injected into the live list. Do not restore them. No separate history endpoint; do not fabricate a trip list or query the database from frontend.
+- `commutes/[id].tsx` currently fetches `getTrafficEstimate` every 5 minutes within the existing pre-departure window, calculates departure locally, and exposes a temporary developer button. `commute-time.ts::nextTrip` skips an occurrence after its **baseline departure** minute, even if arrival is still in the future. This conflicts with backend `next_arrival` and the five-minute/late demo. Explicitly align occurrence selection for personalized display and sorting; use next future arrival for the authoritative occurrence; preserve a due/late trip until arrival or active trip completion. Update old tests deliberately rather than blindly preserving obsolete semantics. Baseline helper can remain for labelled fallback.
+- `commutes/index.tsx` currently maps raw list order and computes only an Upcoming badge from `departureToday`. It has no Today filter and uses preliminary saved ETA. Extend existing context/state, not a separate competing commute list.
+- `package.json`/`app.json` have no `expo-notifications`, dev-client config, EAS project ID or `eas.json` in ZIP. Native credentials/build are unverified. No checked-in model `.joblib`, training report, or migration/RLS definitions were found. Verify the actual machine/database with approved read-only checks; do not assume tables, indexes, model or native credentials exist.
 
-## 5. Existing contracts and details that must not drift
+## 5. Sprint 3 priorities (guidance, not authorization)
 
-- The backend commute schema uses `origin_address`, `destination_address`, `arrival_time`, `days_of_week`, `arrival_buffer_minutes`, `travel_mode`; responses may include `estimated_duration_seconds`.
-- Weekdays currently differ by layer: backend uses **Sunday=0 through Saturday=6**, while the frontend UI uses **Monday=1 through Sunday=7**. Preserve existing conversion in `src/services/commutes.ts`.
-- Travel modes differ by layer: UI uses `driving|transit|walking|bicycling`; backend commute uses `drive|transit|walk|bike`; Google Routes uses `drive|transit|walk|bicycle`. Preserve mapping and explicitly flag unsupported choices.
-- Current frontend departure formula is **arrival minus ceil(ETA seconds / 60) minutes minus buffer minutes**. Date rollover matters (departing on the previous day). The Sprint 2 HLD says the backend should own departure calculations, but the uploaded code currently computes them in `src/utils/commute-time.ts`. **This is a documented-versus-implemented discrepancy: ask before relocating logic.**
-- API routes: `GET/POST /commutes`, `GET/PATCH/DELETE /commutes/{id}`, `POST /maps/estimate`, `GET /places/autocomplete`, `GET /places/details`, `GET /health`.
-- `PATCH /commutes/{id}` currently declares the full `CommuteCreate` payload rather than `CommuteUpdate`; treat partial-update support as **unverified/defective** until fixed and tested.
-- The two records in `src/constants/default-commutes.ts` are **local demonstration fixtures**, not per-user Supabase records. Do not conflate them with persisted data or pretend the list can be genuinely empty while these are always injected.
-- `GET /commutes/{id}` exists on the backend; the current detail screen uses in-memory `CommuteContext`, not this endpoint. Do not report it as fully integrated.
-- There is no confirmed trip-log endpoint, commute statistics API, personalized ML model, or notification scheduler in this snapshot. Do not claim these exist or implement them without a task.
+Original estimates total 11.5 hours. New trip UX, persistent state, Today/sort, build setup and backend fixes are extra scope; timebox only after core integration is proven. Start native build/credentials preflight immediately, then work on predictions while build setup is progressing if possible. Complete tasks in the following dependency order, not card order. Confirm each task's minimal files and design before edits.
 
-## 6. Security, correctness, and operational safety
+| Order | Trello card | Original estimate | Required outcome |
+|---|---|---:|---|
+| 0 | Preflight (not a card) | extra | Check auth, real database, physical-device API connectivity, backend estimates, one reminder worker, Expo build/credentials, demo account/history. |
+| 1 | #153 [Configure Expo notifications and register device push tokens](https://trello.com/c/XrINIOBJ) | 1.5h | Install/configure approved dependencies, request permission, register token after login/session restore; verify native delivery path early. |
+| 2 | #150 [Create frontend service for personalized commute estimates](https://trello.com/c/boTUZYaN) | 1h | Typed authenticated GET estimate; handle all source values and errors. |
+| 3 | #151 [Display personalized departure recommendations](https://trello.com/c/TwHc9YXg) | 1.5h | Display backend leave/arrival, predicted and Google minutes, source and buffer; keep honest fallback. |
+| 4 | #154 [Handle incoming departure notifications and navigation](https://trello.com/c/GjVEo9gD) | 1h | Foreground presentation and correct saved-commute route on warm/cold tap; actual delivery and test endpoint. |
+| 5 | #152 [Add completed-trip recording](https://trello.com/c/i9bg8zlA) | 1.5h | Start/Finish and manual log workflow (approved UX); record correct timestamps and estimate snapshot; 201 confirmation. |
+| 6 | #155 [Refresh personalized recommendations](https://trello.com/c/4CdrGOPt) | 1.5h | Focus refresh + bounded existing traffic-check window; no competing formulas; keep last valid result on failure and show timestamp. |
+| 7 | #156 [Synchronize upcoming commute summaries](https://trello.com/c/Ig0UrxIY) | 1h | Shared per-user cache; correct Today/All filter and chronological sort (additional requested scope); distinguish preliminary estimate. |
+| 8 | #158 [Remove temporary developer UI](https://trello.com/c/USHokBau) | 0.5h | Hide/remove old traffic developer controls in normal UI; keep gated external test path if needed. |
+| 9 | #157 [End-to-end testing across all five epics](https://trello.com/c/Nb0HQQ0C) | 2h | Incremental tests throughout; reserve final time for full physical-device rehearsal, persisted trip, seeded history, traffic, buffers, CRUD and backup recording. |
+
+P0: 153,150,151,154 and real auth/create/push smoke test. P1: 152,155,156 for complete feedback loop and all five epics. P2: 158 and final regression/recording, but never omit critical acceptance tests (#157) to polish UI. Today filter and sorting are explicitly requested beyond the card text; no need for elaborate calendar, map navigation, dashboard or GPS tracking. If blocked, explain exact limitation rather than inventing delivery or personalization.
+
+## 6. Integration designs and acceptance criteria (proposals for approval)
+
+### 6.1 Estimates, details, refresh and list (#150, #151, #155, #156)
+
+Extend `src/services/commutes.ts` with typed `getCommuteEstimate(id, signal?)` or a narrowly scoped new service if justified. Reuse `apiRequest` and authenticated access token. Map snake_case to UI consistently; preserve dates/IDs, handle empty/malformed response, never mislabel fallback. Keep `google_eta_minutes` distinct from preliminary `estimatedDurationSeconds`. Use an approved shared `CommuteContext` cache keyed by user and commute ID, storing response plus successful fetch time and arrival occurrence; reset on logout, invalidate on edits/deletion/new occurrence. Protect against stale/out-of-order responses and abort focus cleanup. Do not refetch Google on every render or for every commute.
+
+In details, replace direct `getTrafficEstimate` + final local calculation with backend estimate, keep existing route, buffer, schedule, loading/error UI and styles. Display `leave_at` with date and late/leave-now state, `predicted_minutes`, `google_eta_minutes`, `source`: model (ML), ratio (history-based), google (no personalization), and last successful update. If initial request fails, show saved no-traffic baseline clearly labelled; if refresh fails, retain the previous valid same-occurrence estimate with stale/error note. Do not carry a yesterday estimate into tomorrow. Missing distance in EstimateRead is not justification for another Google call; preserve existing distance only if valid/available or hide it.
+
+Fetch once on screen focus and refresh while focused/foregrounded in existing bounded traffic window (5-minute cadence, prevent overlaps). Align window with authoritative arrival and leave_at including a just-passed departure; avoid uncontrolled polling and background jobs in frontend. User may request explicit refresh if approved. Backend scheduler and app call the same service but cache independently; do not promise identical values across refresh times. Rehearse when both are fresh. Show Vancouver local times consistently; do not silently add multi-zone support. Verify bike mapping with Tim if required. Do not claim notifications are rescheduled when estimate changes; scheduler currently sends once per occurrence date.
+
+Home: add All/Today filter, default as approved (recommend All). Today means recurring **arrival day** in Vancouver, even if departure was yesterday; keep today’s elapsed cards after upcoming cards with clear status. Sort nearest upcoming recommended departure first (or imminent late but still future arrival first); use cached valid authoritative `leave_at`, otherwise preliminary date-aware ETA minus buffer, or arrival time if ETA missing. Past Today cards must not hide the next due trip. All shows next occurrence across days, including tomorrow/week wrap and overnight departures; clearly indicate date. Keep active/in-progress trip accessible even when arrival passed. Recompute when minute/date changes and on focus; do not mutate context array. Use a stable tie-break. Fetch only an opened/nearest relevant commute if approved, otherwise rely on cache; avoid N Google calls. Test Sunday, midnight, elapsed/late departure, future arrival, missing estimate, edit/delete, user switch. Update list copy to distinguish preliminary vs personalized; ensure both screens show same cached values for same occurrence.
+
+### 6.2 Actual remote push (#153, #154)
+
+SDK 57 Expo Go cannot receive remote Expo push; use a supported native development build, preferably an already configured physical Android device if available. Verify EAS project ID, app identifier, FCM v1 credentials (Android) or APNs/Apple developer credentials (iOS), appropriate notification config plugin and build. Obtain permission, create Android notification channel as required by SDK docs, use `getExpoPushTokenAsync` with project ID (not native FCM token), register authenticated token after login/session restore. Keep registration separate from auth success; denied/failed permission must not block login. Use one root-level authenticated listener/registration integration (e.g. within `_layout.tsx` under providers), guard unsupported platforms and avoid duplicate listeners/requests. Never log token. Set foreground presentation handler; process response `data.commute_id` as validated ID; navigate via Expo Router only after auth and router readiness, handle cold start last response once, warm tap, stale/unauthorized commute gracefully. Do not bypass auth. Existing backend lacks token deregistration: sign-out can leave prior user's device registered until another login reassigns it; coordinate unregister support with Tim if approved, avoid leaking commute info on shared devices and use controlled demo accounts. Do not invent a DELETE endpoint.
+
+Use Tim's backend scheduler in `app/services/reminders.py`, started in `main.py` lifespan if `REMINDERS_ENABLED=true` (default). Run a single scheduler against the demo DB; coordinate with teammates. It checks every minute, only active commutes whose arrival is today, strictly in future and <=3 hours away. Reminder allowed 10 minutes before through 5 minutes after `leave_at`, deduplicated by commute/date via notification log, caches leave_at for 10 minutes. Verify database unique constraint on `(commute_id, notify_date)`; not declared in model. Same-day edits may leave cache stale; later changed traffic will not send a second alert. Push result `ok` can be true even with ticket-level errors, and there is no receipt polling; verify actual phone delivery. Flag any needed backend fixes and obtain explicit approval/coordinate Tim; do not silently change reminder policy or log data.
+
+Use test endpoint only in controlled environment with `ENABLE_DEV_ENDPOINTS=true` and authenticated user's commute. Verify actual device delivery independently before natural scheduler test. Test endpoint sends real push but bypasses timing/log; label it a manually triggered test. Never put test controls in release UI; turn flag off afterward. Local notifications are not Tim's remote push; only use as separately approved and clearly labelled fallback. Don't claim full remote functionality if native build/credentials are blocked.
+
+### 6.3 Completed trips (#152)
+
+Recommended MVP: user-driven Start commute / Finish commute, not GPS/background location, with manual Log completed trip as fallback to satisfy original card. Keep state per authenticated user and saved commute/occurrence; persist on device so backgrounding/restart does not lose start. Use absolute ISO timestamps (`new Date().toISOString()`); snapshot authoritative `google_eta_minutes` as `api_eta_minutes` and `predicted_minutes` at Start; never substitute personalized duration for Google ETA or recompute snapshot at Finish. If estimate unavailable, label it; missing/zero Google ETA will not qualify for training. At start use fresh or clearly labelled latest valid estimate, do not block a real trip on Maps failure unnecessarily. Store no sensitive route history beyond needed timestamps/IDs; never share state across accounts.
+
+Show Start near next departure (proposed 10 min before through arrival, including late status; confirm threshold), keep Finish visible once active regardless of time/filter/app restart. Avoid changing trip occurrence while active. Disable double-tap, offer cancel and manual timestamp correction/logging (user-entered actual values; simulated values only for clearly labelled demo). On Finish freeze actual arrival timestamp and POST `{commute_id, departure_time, arrival_time, api_eta_minutes, predicted_minutes}` with authenticated service. Backend calculates actual duration; buffer is not part of actual trip travel time. Validate >=60s, <=24h, timezone and future constraints. Confirm 201 response and display actual minutes/trip ID or success. Clear persisted state only on confirmed success or explicit cancel; on error preserve timestamps and snapshot. Network timeout after commit can cause ambiguous duplicate inserts: no idempotency support currently; do not automatically retry POST blindly, flag ambiguity and coordinate verification. Avoid edits/deletes while active or ask user to resolve. Test foreground/background/restart, account switch, failed submit, rapid duplicate taps, invalid timestamps and persistence. No live GPS/geofencing/background tracking or migration without approval.
+
+### 6.4 Personalization demo and boundaries
+
+`prediction.py`: counts completed trips with positive Google ETA and non-null actual duration for the **specific commute**, not all of a user's commute records. At least 10 qualifying rows (`MIN_TRIPS`) required. Fewer -> `google`; >=10 with model available and features -> `model`; otherwise median actual/ETA ratio -> `ratio`. Clamp prediction to roughly 0.5–2x Google ETA. Dataset cleaning additionally drops invalid/outlier rows. One `models/travel_time.joblib` shared artifact is loaded with `lru_cache`, not separately trained per user. Features: local weekday, departure hour, API ETA; no user or commute ID feature. Ratio fallback is commute-specific. Training is offline/manual, not automatically triggered by a new trip. Do not claim personal neural networks, GPS, or instant retraining. Train only on authorized demo data and avoid overwriting shared artifacts without approval.
+
+Use existing demo account and the exact saved commute containing ~50 trips (count/data quality unverified). With approval, from `easeway-backend/` run `python -m scripts.train_model --commute-id <DEMO_COMMUTE_ID>`; default minimum 30 cleaned rows, newest 20% test, at least 5 test rows. Script compares Google ETA, median ratio and RandomForestRegressor MAE; saves model only if forest beats ratio (not necessarily Google), otherwise removes prior model file and uses ratio. Preserve existing artifact/report before an approved run, do not run against all users or overwrite teammate model unasked; restart backend after training due to cached loader. Inspect report `models/training_report.json`. If additional simulated history is explicitly approved, `python -m scripts.seed_trips --commute-id <DEMO_COMMUTE_ID> --base-minutes <ROUTE_TYPICAL_MINUTES>` (writes DB; no `--reset` or `--yes` without explicit destructive approval). Existing data may already be enough. Label simulated history, do not guarantee different prediction values. Show backend actual source and Google vs predicted duration vs leave time, not an invented ML animation. Record real trip or explicitly simulated manual trip; a single trip on a fresh account does not make it personalized. No claim that model is trained/loaded until verified.
+
+## 7. Five high-level epics and demo acceptance
+
+| Epic | Minimum working evidence |
+|---|---|
+| 1 Departure recommendation (L) | Fresh user saves commute; detail and push display actual backend leave_at. |
+| 2 Learn from previous trips (XL) | Seeded account shows actual model or ratio result vs Google; user logs completed trip with snapshot, 201 and database persistence; disclose offline training and simulated history. |
+| 3 Remember recurring trips (M) | Real CRUD, schedules/days, saved preferences, persisted list after relaunch, Today and next commute. |
+| 4 Adjust to changing conditions (L) | Fresh backend estimate on focus and bounded refresh, timestamp/source and updated recommendation when ETA changes. Demonstrate a controlled change or explain tested refresh if traffic does not actually change. One push per date; no second change alert or alternate route claim unless implemented. |
+| 5 Arrival buffers (S) | Save/reopen nonzero buffer; demonstrate departure = arrival minus predicted minutes minus buffer exactly once. |
+
+## 8. Final product fair — rehearsal and demo
+
+Preflight: backend running with working Supabase, Google and one scheduler; phone on reachable network (not localhost; configured `EXPO_PUBLIC_API_URL`), native build installed with permissions, token registered, existing confirmed test account, seeded account + verified model/ratio and backup recording. Supabase email confirmation may require inbox access; existing registration correctly reports that. Do not weaken auth or disable email verification without approval. If sign-up creates session immediately, sign out then sign in to show both. Avoid account/token leakage on switching; ensure token re-registration succeeds. Verify demo accounts/route ahead, no private addresses in slides.
+
+Natural scheduler demo: select today's recurring day in Vancouver, a very short driving route (roughly 2–4 minutes), buffer 0 or 1 minute, required arrival roughly five minutes ahead (minute precision). Calculate `leave_at` eligibility from actual result, not assumed: with arrival +5min, predicted duration + buffer must not exceed ~10min at scheduler check (allow for elapsed time); choose route to keep leave_at near now. A 30-minute drive with +5min arrival is outside grace and won't send. Save before arrival, backend checks every minute; use a new commute ID or unsent occurrence; don't reset notification logs. Background app briefly and show push/tap into detail. If natural timing fails, explicitly run gated test endpoint to demonstrate real delivery, label manual trigger. Keep backup recording of successful automatic path. Do not use a fake local notification as proof.
+
+Suggested 10-minute peer demo: ~1 min proposal/problem; ~4 min live software (registration/login/create short commute, Today view, real push/tap, show estimate and buffer; while waiting show trip UI or saved schedule; record trip after >=1 min or show clearly simulated manual log; switch to seeded account for source/ETA comparison); ~2 min original vs final, incomplete/simulated features; ~1 min design/test lesson; ~2 min questions. Have seeded account ready on second device/session if feasible so notification waiting and sign-in do not consume live time. Use backup clip for any feature that cannot fit; instructor upload if needed is working software portion only. Team 16 hosts Round 1. Confirm the assigned instructor demonstration format.
+
+## 9. Operational risks to raise rather than silently expand scope
+
+- Native push build and credentials may exceed original estimate; unblock immediately. Verify physical phone delivery, not only 200/201 or ticket. If unavailable, disclose limitation and present working portions/backup recording.
+- Backend time zone fixed to Vancouver, scheduler only same-day future arrivals (not overnight tomorrow-arrival reminders), 10-minute cache and one notification/date. No automatic re-alert on changes. Coordinate if strict Epic 4 or overnight support is required. Notification log uniqueness/RLS/schema not verified; no migration without approval.
+- `build_estimate` bike mapping discrepancy; check with Tim. Model artifact/report absent ZIP; shared model, no automatic retraining. Trip POST lacks idempotency and history read route. Push token lacks deregistration. Avoid changing backend ownership without approval.
+- Actual API responses, Supabase schema and data, cloud credentials, email settings, physical phone and real traffic are not established by static ZIP review. Use authenticated test accounts and explicit approval for DB writes/training/credentials; report tests vs observations accurately.
+
+## 10. Security, correctness, and operational safety
 
 - Never read aloud, print, commit, log, or paste secret `.env` values, credentials, bearer tokens, database passwords, or user records. Use safe `.env.example` keys and redact outputs.
 - Ensure backend authorization is tied to verified user identity and database queries are user-scoped. Never bypass guards to make a demo pass.
@@ -88,25 +132,14 @@ Use the real file names and existing patterns. Do not invent a new service or fo
 - Time zones, local time, DST, overnight trips, traffic refresh intervals, and sample fixtures can change product behavior. Ask if the intended behavior is not clear.
 - Third-party Maps calls are billable; avoid unnecessary polling, retries, or test traffic.
 
-## 7. Testing and evidence standards
+## 11. Testing and evidence standards
 
-- **Inspect existing tests before coding.** Add focused tests only for the requested behavior.
-- Backend test command from `easeway-backend/`: `python -m unittest discover -s tests -v`. Existing tests mock Google/Supabase dependencies; passing does not prove the live integration works.
-- Frontend tests from `easeway-frontend/`: `npm test` with compatible Node (README specifies Node 22.18+), or the equivalent TypeScript-strip test runner if available. Frontend type checks/lint: `npx tsc --noEmit` and `npm run lint` when dependencies are installed.
-- Verify a frontend request's **payload**, its backend **response mapping**, loading, errors, retry, and navigation when relevant. For authenticated flows include signed-in, signed-out, and cross-user behavior.
-- State exactly what you ran and its results. Explicitly say when an environment, native emulator, Supabase database, API key, or physical phone was unavailable. Never claim "works end to end" on static inspection alone.
-- Do not install packages, rewrite lockfiles, modify dependencies, or add tools merely to run a check without permission.
+- Inspect existing tests before coding. Backend: `python -m unittest discover -s tests -v` from `easeway-backend/`; existing commute, departure, maps, places, device, dataset, prediction, reminder, seed and training tests. Add focused integration tests for estimate/TripCreate where approved. Mock tests do not prove cloud or device delivery.
+- Frontend: `npm test` (README Node 22.18+), `npx tsc --noEmit`, `npm run lint` from `easeway-frontend/` with installed compatible dependencies. Existing auth-validation, commute-time, commutes-service, feedback-ui tests. Update occurrence/traffic tests deliberately when semantics change. Add tests for mappings, all source types, stale cache/failure, dates/Today/sort, trip duration/snapshot/retry and notification routing when practical.
+- E2E checklist: signup (confirmation if required), sign-in/out, user-scoped list, CRUD, schedule and buffer persistence, accurate backend departure, fresh Google fallback, seeded history ratio/model and real report, no double buffer, refreshed estimate/error preservation, start/finish after >=60s with 201 and persisted record, permission denial, token registration, test push and automatic push on device, foreground/background/cold tap, user isolation, home order/filter, no visible developer controls. Check a controlled network failure. Record real results and known limitations; never infer live success from mocks or source alone.
+- Don't install packages, write lockfiles, deploy, run paid/bulk API requests, modify database or credentials without approval. For demo use `uvicorn app.main:app --host 0.0.0.0 --port 8000` from backend with correct environment; start Expo using appropriate development build after native setup. Keep server on trusted network and coordinate scheduler.
 
-## 8. Sprint 2 demo priorities — guidance only, not permission to work
-
-1. A real authenticated user can register/sign in, reach protected screens, and sign out.
-2. The same user can create a **persisted** commute and list it again without relying on local examples.
-3. The user can open the correct saved commute, view accurate arrival/buffer/route information, and receive a transparent **baseline vs traffic-aware** departure recommendation.
-4. Edit and delete behaviors match their published API contracts and give truthful error/success feedback.
-5. Google Routes and Places failures, backend disconnects, invalid input, and empty states do not produce misleading success.
-6. Broader personalization, trip logging/stats, background notifications, and ML remain separate planned tasks; no scope expansion without approval.
-
-## 9. Required agent response format
+## 12. Required agent response format
 
 For **review-only** requests: **finding → evidence (file and line) → impact → proposed minimal solution → uncertainty**, without editing anything.
 

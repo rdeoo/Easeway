@@ -270,7 +270,7 @@ function CommuteForm({ initial }: { initial?: Commute }) {
               </View>
             </Card>
 
-            {initial && <Card>
+            <Card>
               <SectionHeading title="Travel mode" subtitle="How do you travel?"
                 icon="car-outline" />
               <View style={styles.modeRow}>
@@ -288,7 +288,7 @@ function CommuteForm({ initial }: { initial?: Commute }) {
                   </Pressable>
                 ))}
               </View>
-            </Card>}
+            </Card>
 
             <MessageBanner message={error} />
             <PrimaryButton label={saving ? 'Saving...' : initial ? 'Save changes' : 'Save commute'}

@@ -1,3 +1,4 @@
+import type { tripPayload } from '../utils/trip-record';
 import { apiRequest } from './api';
 import { supabase } from '../lib/supabase';
 
@@ -112,4 +113,35 @@ export async function removeCommute(id: string) {
   await apiRequest(`/commutes/${encodeURIComponent(id)}`, {
     method: 'DELETE', accessToken: await accessToken(),
   });
+}
+
+export const savedEstimateLabel = 'Saved estimate';
+export const sourceLabel = { model: 'ML prediction', ratio: 'Historical prediction', google: 'Google Maps estimate' };
+export type Estimate = {
+  commute_id: number; arrival_at: string; leave_at: string;
+  google_eta_minutes: number; predicted_minutes: number; buffer_minutes: number;
+  source: keyof typeof sourceLabel;
+};
+export async function getCommuteEstimate(id: string, signal: AbortSignal) {
+  const e = await apiRequest<Estimate>('/commutes/' + encodeURIComponent(id) + '/estimate', {
+    accessToken: await accessToken(), signal,
+  });
+  if (!e || e.commute_id !== Number(id) || !Object.hasOwn(sourceLabel, e.source)
+    || ![e.arrival_at, e.leave_at].every(v => typeof v === 'string' && /(?:Z|[+-]\d{2}:\d{2})$/i.test(v) && Number.isFinite(Date.parse(v)))
+    || ![e.google_eta_minutes, e.predicted_minutes, e.buffer_minutes].every(n => Number.isInteger(n) && n >= 0)) {
+    throw new Error('Invalid departure recommendation.');
+  }
+  return { ...e, fetchedAt: Date.now() };
+}
+export type SavedEstimate = Awaited<ReturnType<typeof getCommuteEstimate>>;
+
+export async function recordTrip(userId: string, body: ReturnType<typeof tripPayload>) {
+  const { data, error } = await supabase.auth.getSession();
+  if (error || data.session?.user.id !== userId) throw new Error('Sign back into the account that started this trip.');
+  const result = await apiRequest<{ id: number; commute_id: number; actual_minutes: number; status: string }>('/commute-trips', {
+    method: 'POST', accessToken: data.session.access_token, body, expectedStatus: 201,
+  });
+  if (!result || result.commute_id !== body.commute_id || result.status !== 'completed'
+    || !Number.isInteger(result.id) || !Number.isInteger(result.actual_minutes)) throw new Error('Could not confirm the saved trip.');
+  return result;
 }
