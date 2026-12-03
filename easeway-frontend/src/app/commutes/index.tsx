@@ -19,6 +19,7 @@ export default function CommutesScreen() {
   const [now, setNow] = useState(() => new Date());
   const [error, setError] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [menuId, setMenuId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const deletingRef = useRef(false);
   const [deleteError, setDeleteError] = useState('');
@@ -105,38 +106,63 @@ export default function CommutesScreen() {
           {commutes.map(commute => {
             const departure = departureMinutes(commute);
             return (
-            <Pressable
-              style={({ pressed }) => [styles.commuteCard, pressed && { opacity: 0.85 }]}
-              key={commute.id}
-              accessibilityRole="button"
-              accessibilityLabel={`Open ${commute.name} route`}
-              onPress={() => router.push({ pathname: '/commutes/[id]', params: { id: commute.id } })}
-            >
+            <View style={styles.commuteCard} key={commute.id}>
               <View style={styles.cardHeader}>
-                <View style={styles.iconSquare}>
-                  <Ionicons name={modeIcons[commute.travelMode]} size={21} color={C.blueLight} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.commuteName}>{commute.name}</Text>
-                  <Text style={styles.destination}>From {commute.origin}</Text>
-                  <Text style={styles.destination}>{commute.destination}</Text>
-                </View>
+                <Pressable style={styles.cardHeaderLink} accessibilityRole="button"
+                  accessibilityLabel={`Open ${commute.name} route`}
+                  onPress={() => router.push({ pathname: '/commutes/[id]', params: { id: commute.id } })}>
+                  <View style={styles.iconSquare}>
+                    <Ionicons name={modeIcons[commute.travelMode]} size={21} color={C.blueLight} />
+                  </View>
+                  <View style={{ flex: 1, marginRight: 30 }}>
+                    <Text style={styles.commuteName}>{commute.name}</Text>
+                    <Text style={styles.destination}>From {commute.origin}</Text>
+                    <Text style={styles.destination}>{commute.destination}</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={17} color={C.muted} />
+                </Pressable>
                 <Pressable
                   hitSlop={10}
+                  style={styles.manageButton}
                   disabled={busy}
                   onPress={event => {
                     event.stopPropagation();
+                    setMenuId(current => current === commute.id ? null : commute.id);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Manage ${commute.name}`}
+                  accessibilityState={{ expanded: menuId === commute.id }}
+                >
+                  <Ionicons name="settings-outline" size={20} color={C.muted} />
+                </Pressable>
+              </View>
+
+              {menuId === commute.id && <View style={styles.actionMenu}>
+                <Pressable accessibilityRole="button" accessibilityLabel={`Edit ${commute.name}`}
+                  style={styles.menuItem} onPress={event => {
+                    event.stopPropagation();
+                    setMenuId(null);
+                    router.push({ pathname: '/commutes/add', params: { id: commute.id } });
+                  }}>
+                  <Ionicons name="create-outline" size={17} color={C.text} />
+                  <Text style={styles.menuText}>Edit</Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" accessibilityLabel={`Delete ${commute.name}`}
+                  style={styles.menuItem} onPress={event => {
+                    event.stopPropagation();
+                    setMenuId(null);
                     setDeleteError('');
                     setFeedback(null);
                     setDeletingId(commute.id);
-                  }}
-                  accessibilityLabel={`Delete ${commute.name}`}
-                >
-                  <Ionicons name="trash-outline" size={17} color={C.muted} />
+                  }}>
+                  <Ionicons name="trash-outline" size={17} color={C.red} />
+                  <Text style={[styles.menuText, { color: C.red }]}>Delete</Text>
                 </Pressable>
-                <Ionicons name="chevron-forward" size={17} color={C.muted} />
-              </View>
+              </View>}
 
+              <Pressable accessibilityRole="button"
+                accessibilityLabel={`Open ${commute.name} route details`}
+                onPress={() => router.push({ pathname: '/commutes/[id]', params: { id: commute.id } })}>
               {departure !== null ? (
                 <View style={styles.departureBox}>
                   <View>
@@ -170,7 +196,8 @@ export default function CommutesScreen() {
                   </Text>
                 </View>
               </View>
-            </Pressable>
+              </Pressable>
+            </View>
           ); })}
         </View>
 
@@ -219,7 +246,15 @@ const styles = StyleSheet.create({
     borderRadius: 18, padding: 17, borderWidth: 1,
     borderColor: C.line, backgroundColor: C.card,
   },
-  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  cardHeader: { position: 'relative' },
+  cardHeaderLink: { flexDirection: 'row', alignItems: 'center', gap: 11 },
+  manageButton: { position: 'absolute', right: 28, top: '50%', marginTop: -10 },
+  actionMenu: {
+    alignSelf: 'flex-end', marginTop: 10, minWidth: 130,
+    borderWidth: 1, borderColor: C.line, borderRadius: 10, backgroundColor: C.input,
+  },
+  menuItem: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12 },
+  menuText: { fontFamily: F.medium, color: C.text, fontSize: 13 },
   iconSquare: {
     width: 40, height: 40, borderRadius: 12,
     backgroundColor: 'rgba(99,140,255,0.12)',

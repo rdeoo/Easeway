@@ -53,6 +53,9 @@ of at least 8 characters that is not all spaces. Login requires a valid-looking
 email and a nonempty password; Supabase enforces the actual account policy.
 Shared banners display local validation and returned authentication/API errors,
 plus successful commute saves/deletions. Deletion requires a popup confirmation.
+Use the gear on a commute card to edit its existing fields or delete it.
+Changing its route or travel mode refreshes its saved estimate; schedule and
+buffer changes reuse the existing estimate.
 
 ### Validation
 
