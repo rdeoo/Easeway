@@ -1,20 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Fragment, useCallback, useRef, useState } from 'react';
+import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { Redirect, router } from 'expo-router';
+import { Redirect, router, useFocusEffect } from 'expo-router';
 import { Brand, ConfirmationDialog, MessageBanner } from '../../components/ui';
 import { C, F } from '../../constants/theme';
 import { modeIcons } from '../../constants/travel-modes';
 import {
-  useCommutes, departureMinutes, formatDays, formatTime,
+  useCommutes, formatDays, formatTime,
   toMinutes,
 } from '../../context/CommuteContext';
 import { useAuth } from '../../context/AuthContext';
-import { departureToday } from '../../utils/commute-time';
+import { readTrip, readTripLoggedDay } from '../../lib/trip-storage';
+import { savedEstimateLabel, sourceLabel } from '../../services/commutes';
+import { commuteRows, stamp, vancouverPickerDate } from '../../utils/commute-time';
 
 export default function CommutesScreen() {
-  const { commutes, loading, error: loadError, retry, deleteCommute, feedback, setFeedback } = useCommutes();
+  const { commutes, estimates, loading, error: loadError, retry, deleteCommute, feedback, setFeedback } = useCommutes();
   const { session, loading: authLoading, signOut } = useAuth();
   const [now, setNow] = useState(() => new Date());
   const [error, setError] = useState('');
@@ -24,20 +26,24 @@ export default function CommutesScreen() {
   const deletingRef = useRef(false);
   const [deleteError, setDeleteError] = useState('');
 
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
-
-  const today = ((now.getDay() + 6) % 7) + 1; // Monday=1
-  const currentMinutes = now.getHours() * 60 + now.getMinutes();
-  const next = commutes
-    .flatMap(commute => {
-      const departure = departureToday(commute, today, currentMinutes);
-      return departure !== null
-        ? [{ id: commute.id, departure }] : [];
-    })
-    .sort((a, b) => a.departure - b.departure)[0];
+  const [todayOnly, setTodayOnly] = useState(false);
+  const [revealedDeparture, setRevealedDeparture] = useState<string | null>(null);
+  useFocusEffect(useCallback(() => {
+    setNow(new Date());
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') setNow(new Date());
+    });
+    const timer = setInterval(() => setNow(new Date()), 15000);
+    return () => { clearInterval(timer); subscription.remove(); };
+  }, []));
+  const today = vancouverPickerDate(now).toISOString().slice(0, 10);
+  const completed = commutes.filter(commute => session && readTripLoggedDay(session.user.id, commute.id) === today);
+  const completedIds = new Set(completed.map(commute => commute.id));
+  const remaining = commuteRows(commutes.filter(commute => !completedIds.has(commute.id)), estimates, now, todayOnly,
+    id => !!session && !!readTrip(session.user.id, id));
+  const completedRows = commuteRows(completed, {}, now, false, () => false);
+  const rows = [...remaining, ...completedRows];
+  const next = remaining.find(row => row.todayArrival && !row.elapsed && !row.active);
 
   const confirmDelete = async (id: string) => {
     if (deletingRef.current) return;
@@ -93,7 +99,7 @@ export default function CommutesScreen() {
         {loading && <Text style={styles.empty}>Loading saved commutes...</Text>}
         <View style={styles.introRow}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.title}>All commutes</Text>
+            <Text style={styles.title}>{todayOnly ? 'Today' : 'All commutes'}</Text>
             <Text style={styles.description}>Keep the trips you make most often in one place.</Text>
           </View>
           <Pressable accessibilityLabel="Add commute" accessibilityRole="button"
@@ -102,11 +108,26 @@ export default function CommutesScreen() {
           </Pressable>
         </View>
 
+        <View style={[styles.topbarLeft, { marginBottom: 14 }]}>
+          {[false, true].map(today => <Pressable key={String(today)} accessibilityRole="button"
+            accessibilityState={{ selected: todayOnly === today }} onPress={() => setTodayOnly(today)}>
+            <Text style={[styles.signOut, { color: todayOnly === today ? C.green : C.muted }]}>{today ? 'Today' : 'All commutes'}</Text>
+          </Pressable>)}
+        </View>
         <View style={styles.list}>
-          {commutes.map(commute => {
-            const departure = departureMinutes(commute);
+          {rows.map(({ commute, departure, estimate, active, elapsed, trip }) => {
+            const isCompleted = completedIds.has(commute.id);
+            const isNext = next?.commute.id === commute.id;
+            const due = isNext && departure !== null && departure <= now;
+            const occurrence = `${session.user.id}/${commute.id}/${+trip.arrival}`;
+            const showByDefault = isNext && !due;
+            const expanded = showByDefault || revealedDeparture === occurrence;
             return (
-            <View style={styles.commuteCard} key={commute.id}>
+            <Fragment key={commute.id}>
+            {commute.id === completedRows[0]?.commute.id && (
+              <Text accessibilityRole="header" style={styles.completedHeading}>Completed</Text>
+            )}
+            <View style={styles.commuteCard}>
               <View style={styles.cardHeader}>
                 <Pressable style={styles.cardHeaderLink} accessibilityRole="button"
                   accessibilityLabel={`Open ${commute.name} route`}
@@ -160,25 +181,29 @@ export default function CommutesScreen() {
                 </Pressable>
               </View>}
 
-              <Pressable accessibilityRole="button"
+              {!isCompleted && <View style={styles.statusRow}>
+                {isNext && <View style={styles.statusPill}>
+                  <Text style={styles.statusText}>{due ? 'Leave now' : 'Upcoming'}</Text>
+                </View>}
+                {(active || elapsed) && <Text style={styles.metaText}>{active ? 'Trip log needs attention' : 'Earlier today'}</Text>}
+                {departure && !showByDefault && (
+                  <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
+                    accessibilityLabel={`${expanded ? 'Hide' : 'Show'} departure for ${commute.name}`}
+                    hitSlop={6} onPress={() => setRevealedDeparture(expanded ? null : occurrence)}>
+                    <Text style={styles.departureToggle}>{expanded ? 'Hide departure' : 'Show departure'}</Text>
+                  </Pressable>
+                )}
+              </View>}
+              {!isCompleted && departure && expanded && (
+                <View style={styles.departureBox}>
+                  <Text style={styles.leaveLabel}>{estimate ? sourceLabel[estimate.source] : savedEstimateLabel} · Leave at</Text>
+                  <Text style={styles.leaveTime}>{stamp(departure)}</Text>
+                </View>
+              )}
+
+              {!isCompleted && <Pressable accessibilityRole="button"
                 accessibilityLabel={`Open ${commute.name} route details`}
                 onPress={() => router.push({ pathname: '/commutes/[id]', params: { id: commute.id } })}>
-              {departure !== null ? (
-                <View style={styles.departureBox}>
-                  <View>
-                    <Text style={styles.leaveLabel}>LEAVE AT</Text>
-                    <Text style={styles.leaveTime}>{formatTime(departure)}</Text>
-                    {departure < 0 && <Text style={styles.metaText}>
-                      {Math.ceil(-departure / 1440)} day(s) before arrival
-                    </Text>}
-                  </View>
-                  {next?.id === commute.id && <View style={styles.statusPill}>
-                    <View style={styles.statusDot} />
-                    <Text style={styles.statusText}>Upcoming</Text>
-                  </View>}
-                </View>
-              ) : <Text style={styles.empty}>No saved travel estimate for this commute.</Text>}
-
               <View style={styles.metaRow}>
                 <View style={styles.meta}>
                   <Ionicons name="calendar-outline" size={14} color={C.muted} />
@@ -189,28 +214,28 @@ export default function CommutesScreen() {
                   <Text style={styles.metaText}>Arrive {formatTime(toMinutes(commute.arrivalTime))}</Text>
                 </View>
                 <View style={styles.meta}>
-                  <Ionicons name="car-outline" size={14} color={C.muted} />
+                  <Ionicons name={modeIcons[commute.travelMode]} size={14} color={C.muted} />
                   <Text style={styles.metaText}>
-                    {commute.estimatedDurationSeconds === null ? 'Estimate unavailable'
+                    {estimate ? estimate.predicted_minutes + ' min' : commute.estimatedDurationSeconds === null ? 'Estimate unavailable'
                       : `${Math.ceil(commute.estimatedDurationSeconds / 60)} min`}
                   </Text>
                 </View>
               </View>
-              </Pressable>
+              </Pressable>}
             </View>
+            </Fragment>
           ); })}
         </View>
 
         {!loading && !loadError && (commutes.length === 0 ? (
           <Text style={styles.empty}>No commutes saved yet. Add your first regular trip.</Text>
-        ) : !next ? (
-          <Text style={styles.empty}>No upcoming departures remaining today.</Text>
+        ) : rows.length === 0 ? (
+          <Text style={styles.empty}>No commutes scheduled for today.</Text>
         ) : null)}
 
         
         <Text style={styles.previewNote}>
-          Google Maps estimates without live traffic. Departure includes your arrival buffer.
-          Open a commute to see its route and live traffic before departure.
+          Vancouver times. Open a commute to update its recommendation.
         </Text>
       </ScrollView>
       <ConfirmationDialog visible={deletingId !== null} title="Delete commute?"
@@ -242,6 +267,7 @@ const styles = StyleSheet.create({
     backgroundColor: C.green, borderRadius: 12,
   },
   list: { gap: 13, marginBottom: 16 },
+  completedHeading: { color: C.text, fontFamily: F.displayMedium, fontSize: 16, marginTop: 8 },
   commuteCard: {
     borderRadius: 18, padding: 17, borderWidth: 1,
     borderColor: C.line, backgroundColor: C.card,
@@ -263,19 +289,18 @@ const styles = StyleSheet.create({
   commuteName: { fontFamily: F.displayMedium, color: C.text, fontSize: 14 },
   destination: { fontFamily: F.regular, fontSize: 10, color: '#95B4DC', marginTop: 2 },
   departureBox: {
-    marginTop: 15, borderRadius: 13, padding: 14,
+    marginTop: 8, borderRadius: 10, padding: 10,
     borderWidth: 1, borderColor: 'rgba(123,237,141,0.14)',
     backgroundColor: 'rgba(123,237,141,0.05)',
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
   },
   leaveLabel: { fontFamily: F.bold, color: '#8FADD2', fontSize: 9, letterSpacing: 0.9 },
-  leaveTime: { fontFamily: F.display, color: C.green, fontSize: 23, marginTop: 3 },
+  leaveTime: { fontFamily: F.display, color: C.green, fontSize: 18, marginTop: 3 },
+  statusRow: { marginTop: 10, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 10 },
+  departureToggle: { color: C.blueLight, fontFamily: F.medium, fontSize: 12, paddingVertical: 4 },
   statusPill: {
-    paddingHorizontal: 10, paddingVertical: 6, borderRadius: 20,
-    backgroundColor: 'rgba(123,237,141,0.12)', flexDirection: 'row',
-    alignItems: 'center', gap: 6,
+    paddingHorizontal: 7, paddingVertical: 2, borderRadius: 8,
+    backgroundColor: 'rgba(123,237,141,0.12)',
   },
-  statusDot: { height: 6, width: 6, borderRadius: 3, backgroundColor: C.green },
   statusText: { color: C.green, fontFamily: F.bold, fontSize: 9 },
   metaRow: {
     borderTopWidth: 1, borderTopColor: C.line,

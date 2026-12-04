@@ -1,0 +1,20 @@
+{
+  "trained_at": "2026-12-03T16:53:42+00:00",
+  "commute_id": 37,
+  "rows": 80,
+  "train_rows": 64,
+  "test_rows": 16,
+  "features": [
+    "day_of_week",
+    "departure_hour",
+    "api_eta_minutes"
+  ],
+  "model": "RandomForestRegressor(n_estimators=100, min_samples_leaf=3)",
+  "mae_minutes": {
+    "google_eta": 1.0,
+    "median_ratio": 0.88,
+    "model": 0.78
+  },
+  "median_ratio": 1.125,
+  "decision": "model"
+}
