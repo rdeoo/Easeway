@@ -163,6 +163,84 @@ automatically from `min(2 × estimated_duration_seconds, 1 hour)` before the
 recommended departure until departure, refreshing every 5 minutes. A temporary
 developer button on the commute screen can call it at any time.
 
+### Personalized travel time model
+
+The backend can adjust Google's ETA using a commute's completed trips
+(`commute_trips`). `app/services/prediction.py` picks one source:
+
+| Source | When | Prediction |
+| --- | --- | --- |
+| `google` | Fewer than 10 completed trips for the commute, or any error | Google's ETA unchanged |
+| `ratio` | 10+ trips and no model file | Google ETA × median of (actual ÷ Google ETA) for this commute |
+| `model` | 10+ trips and `models/travel_time.joblib` exists | Random forest prediction |
+
+Predictions are always held between 0.5× and 2× Google's ETA.
+
+The model's features are `day_of_week` (0 = Sunday), `departure_hour` (local
+time) and `api_eta_minutes`; the target is `actual_minutes`. They are defined
+once in `app/ml/dataset.py` and shared by training and prediction.
+
+Run these from `easeway-backend/`. They read from (and `seed_trips` writes to)
+the database in `SUPABASE_DB_URL`, so use a development project.
+
+1. Add trips. Real trips come from `POST /commute-trips`; for a demo, seed
+   simulated ones (about 45 per commute):
+
+   ```bash
+   python -m scripts.seed_trips --commute-id <id>
+   ```
+
+2. Optionally preview the cleaned dataset (add `--out data/training.csv` to save it):
+
+   ```bash
+   python -m scripts.build_dataset
+   ```
+
+3. Train (needs at least 30 usable trips across all commutes by default;
+   `--commute-id` trains on one commute):
+
+   ```bash
+   python -m scripts.train_model
+   ```
+
+   The newest 20% of trips are held out to compare Google's ETA, the median
+   ratio and the model. `models/travel_time.joblib` is saved only if the model
+   beats the ratio; otherwise any older model file is removed and the ratio is
+   used. Scores are written to `models/training_report.json`.
+
+4. Restart the server. The model is loaded once per process.
+
+Seeded trips follow the patterns invented in `scripts/seed_trips.py`, so a
+model trained on them is for demos only.
+
+#### Using it from the frontend
+
+`GET /commutes/{id}/estimate` (authenticated) returns the recommendation:
+
+```json
+{
+  "commute_id": 1,
+  "arrival_at": "2026-12-03T09:00:00-07:00",
+  "leave_at": "2026-12-03T08:20:00-07:00",
+  "google_eta_minutes": 30,
+  "predicted_minutes": 35,
+  "source": "model",
+  "buffer_minutes": 5
+}
+```
+
+`leave_at` is the next scheduled arrival minus `predicted_minutes` and the
+buffer. `source` tells the client whether the time is personalized (`model` or
+`ratio`) or plain Google (`google`). Each call makes one billable Google Routes
+request; a Routes failure returns HTTP 502. The departure reminder service uses
+the same estimate.
+
+**Current status:** the frontend does not call this endpoint yet. The commute
+screen still computes departure locally (`src/utils/commute-time.ts`) from the
+saved estimate and `POST /maps/estimate`. Showing the personalized time needs
+a client function in `src/services/commutes.ts` and a change to
+`src/app/commutes/[id].tsx`.
+
 ### Setup Test User For Backend Testing
 
 Do this once
