@@ -231,51 +231,6 @@ saved estimate and `POST /maps/estimate`. Showing the personalized time needs
 a client function in `src/services/commutes.ts` and a change to
 `src/app/commutes/[id].tsx`.
 
-#### Demo
-
-The commute screen does not show the prediction yet, so the demo runs through
-`/docs`. The only place it reaches the phone is the departure reminder.
-
-**Before the demo**
-
-1. Point `.env` at a development Supabase project. To show the reminder on a
-   phone, also set `ENABLE_DEV_ENDPOINTS=true`.
-2. Sign in on the app as a demo user and create two commutes: **A** (will get
-   trip history) and **B** (no trips).
-3. Seed trips for A only:
-
-   ```bash
-   python -m scripts.seed_trips --commute-id <A>
-   ```
-
-4. Rehearse `python -m scripts.train_model` once. It only saves a model if the
-   model beats the ratio, so check which result you get. Then delete
-   `models/travel_time.joblib` so the demo starts without a model.
-5. Start `uvicorn app.main:app`, get a token with `get_token.py`, and click
-   Authorize in `/docs`.
-
-**Live**
-
-| Step | Action | What it shows |
-| --- | --- | --- |
-| 1 | `GET /commutes/{B}/estimate` | `source: "google"`; `predicted_minutes` equals `google_eta_minutes`. No history, no personalization. |
-| 2 | `GET /commutes/{A}/estimate` | `source: "ratio"`; `predicted_minutes` is above Google's ETA because this user's trips run slower. |
-| 3 | `python -m scripts.train_model` | Mean error in minutes for Google, the ratio and the model on the newest trips. |
-| 4 | Restart `uvicorn` | The model is loaded once per process; `--reload` does not watch `.joblib` files. |
-| 5 | `GET /commutes/{A}/estimate` | `source: "model"` (or `"ratio"` if the model did not win in step 3). |
-| 6 (optional) | `POST /dev/commutes/{A}/test-reminder` | A push notification with the personalized leave time. Needs a physical phone signed in to the app so its push token is registered. |
-
-**Notes**
-
-- Say that the trips are simulated by `scripts/seed_trips.py`, with patterns
-  built in (Monday and Friday run longer; rush hour is worse than Google
-  expects). It is not real personalization.
-- If the model does not beat the ratio, that is a valid result: the app keeps
-  using the ratio.
-- Don't show the commute screen next to these results. It computes its own
-  departure time and will show a different one.
-- Each `/estimate` and `/test-reminder` call is a billable Google Routes request.
-
 ### Setup Test User For Backend Testing
 
 Do this once
