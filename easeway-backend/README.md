@@ -21,9 +21,11 @@ This directory contains the **FastAPI backend**.
 │   ├── routers/         # API routes
 │   └── services/        # Business logic (e.g. Google Maps wrapper)
 ├── tests/               # Unit tests
-│   ├── test_commutes.py # Commute creation + travel estimate
+│   ├── __init__.py      # Fake settings for all unit tests
 │   ├── test_maps.py     # Routes logic testing
 │   └── test_places.py   # Places logic testing
+├── tests_functional/    # Functional tests
+│   └── test_endpoints.py # Commutes, devices and places endpoints
 ├── requirements.txt     # Pip requirements
 ├── .env.example         # Example dotenv file (make a local copy named .env with actual info)
 └── README.md            # This file
@@ -107,11 +109,15 @@ API with `TRAFFIC_UNAWARE` routing after the request is validated, and saves it 
 saved and the endpoint returns HTTP 502. Updating a commute's origin,
 destination or travel mode refreshes the estimate the same way.
 
-8. Unit tests (Routes wrapper tests do not require a live API key or database):
+8. Tests (neither needs a live API key or database; Google and Supabase are faked):
 
 ```bash
-python -m unittest discover -s tests -v
+python -m unittest discover -s tests -t . -v         # unit tests
+python -m unittest discover -s tests_functional -v   # functional (endpoint) tests
 ```
+
+Keep `-t .` for the unit tests: it loads `tests/__init__.py` first, which sets
+fake settings so no test reads the real `.env`.
 
 ### Continuous integration
 

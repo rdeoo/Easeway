@@ -91,7 +91,7 @@ Use the real file names and existing patterns. Do not invent a new service or fo
 ## 7. Testing and evidence standards
 
 - **Inspect existing tests before coding.** Add focused tests only for the requested behavior.
-- Backend test command from `easeway-backend/`: `python -m unittest discover -s tests -v`. Existing tests mock Google/Supabase dependencies; passing does not prove the live integration works.
+- Backend test commands from `easeway-backend/`: `python -m unittest discover -s tests -t . -v` (unit; `-t .` loads the fake settings in `tests/__init__.py`) and `python -m unittest discover -s tests_functional -v` (functional endpoint tests). Existing tests mock Google/Supabase dependencies; passing does not prove the live integration works.
 - Frontend tests from `easeway-frontend/`: `npm test` with compatible Node (README specifies Node 22.18+), or the equivalent TypeScript-strip test runner if available. Frontend type checks/lint: `npx tsc --noEmit` and `npm run lint` when dependencies are installed.
 - Verify a frontend request's **payload**, its backend **response mapping**, loading, errors, retry, and navigation when relevant. For authenticated flows include signed-in, signed-out, and cross-user behavior.
 - State exactly what you ran and its results. Explicitly say when an environment, native emulator, Supabase database, API key, or physical phone was unavailable. Never claim "works end to end" on static inspection alone.

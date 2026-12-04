@@ -4,7 +4,6 @@ import unittest
 from unittest.mock import patch
 
 import httpx
-from fastapi import FastAPI
 
 with (
     patch.dict(
@@ -18,7 +17,6 @@ with (
     ),
     patch("pydantic_settings.DotEnvSettingsSource.__call__", return_value={}),
 ):
-    from app.routers.places import router
     from app.services.maps import MapsError
     from app.services.places import PLACES_URL, autocomplete, verify_place
 
@@ -124,59 +122,6 @@ class PlacesTests(unittest.IsolatedAsyncioTestCase):
             client.return_value.__aenter__.return_value.request.side_effect = httpx.ReadTimeout("timeout")
             with self.assertRaisesRegex(MapsError, "Could not reach Google Maps"):
                 await autocomplete("BCIT", TOKEN)
-
-
-class PlacesRouterTests(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
-        app = FastAPI()
-        app.include_router(router)
-        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
-                                        base_url="http://test")
-
-    async def asyncTearDown(self):
-        await self.client.aclose()
-
-    async def test_invalid_inputs_do_not_call_google(self):
-        for path, params in (
-            ("/places/autocomplete", {"query": "a"}),
-            ("/places/autocomplete", {"query": "  "}),
-            ("/places/autocomplete", {"query": " a "}),
-            ("/places/autocomplete", {"query": "x" * 201}),
-            ("/places/autocomplete", {"query": "BCIT", "session_token": "invalid"}),
-            ("/places/details", {"place_id": ""}),
-            ("/places/details", {"place_id": "../invalid"}),
-        ):
-            with self.subTest(params=params):
-                with patch("app.services.places.httpx.AsyncClient") as google:
-                    response = await self.client.get(path, params={"session_token": TOKEN, **params})
-                    self.assertEqual(response.status_code, 422)
-                    google.assert_not_called()
-
-    async def test_suggestions_and_details(self):
-        with patch("app.routers.places.autocomplete", return_value=[]) as search:
-            response = await self.client.get("/places/autocomplete",
-                                             params={"query": " BCIT ", "session_token": TOKEN})
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json(), [])
-            search.assert_awaited_once_with("BCIT", TOKEN)
-        from app.services.places import VerifiedPlace
-        place = VerifiedPlace(place_id="test-id", address="Burnaby",
-                              location={"latitude": 49, "longitude": -123})
-        with patch("app.routers.places.verify_place", return_value=place):
-            response = await self.client.get("/places/details",
-                                             params={"place_id": "test-id", "session_token": TOKEN})
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json(), place.model_dump())
-
-    async def test_maps_errors_are_explicit(self):
-        for path, params, target in (
-            ("/places/autocomplete", {"query": "BCIT"}, "autocomplete"),
-            ("/places/details", {"place_id": "test-id"}, "verify_place"),
-        ):
-            with patch(f"app.routers.places.{target}", side_effect=MapsError("Try again later.")):
-                response = await self.client.get(path, params={"session_token": TOKEN, **params})
-                self.assertEqual(response.status_code, 502)
-                self.assertEqual(response.json(), {"detail": "Try again later."})
 
 
 if __name__ == "__main__":
