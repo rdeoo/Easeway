@@ -3,6 +3,7 @@ type ApiOptions = {
   body?: unknown;
   accessToken?: string;
   signal?: AbortSignal;
+  expectedStatus?: number;
 };
 
 export class ApiError extends Error {
@@ -31,6 +32,7 @@ export async function apiRequest<T = unknown>(
     body,
     accessToken,
     signal,
+    expectedStatus,
   }: ApiOptions = {},
 ): Promise<T | undefined> {
   const baseUrl = process.env.EXPO_PUBLIC_API_URL;
@@ -75,6 +77,10 @@ export async function apiRequest<T = unknown>(
     }
 
     throw new ApiError(response.status, details);
+  }
+
+  if (expectedStatus !== undefined && response.status !== expectedStatus) {
+    throw new Error('The server did not confirm the expected result.');
   }
 
   // DELETE endpoints commonly return 204 with no response body.

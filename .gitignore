@@ -33,6 +33,14 @@ yarn-error.*
 # local env files
 .env*
 !.env.example
+/easeway-frontend/google-services.json
+/easeway-frontend/android/app/google-services.json
+
+# Local project notes
+/AGENTS.md
+/easeway-frontend/AGENTS.md
+/SPRINT_3_TASKS.md
+/ANDROID_DEMO_RUNBOOK.md
 
 # typescript
 *.tsbuildinfo
@@ -43,6 +51,7 @@ venv/
 __pycache__/
 *.py[cod]
 .DS_Store
+data/
 
 # generated native folders
 /ios

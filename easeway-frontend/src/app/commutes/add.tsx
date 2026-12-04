@@ -12,6 +12,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { Card, Field, MessageBanner, PrimaryButton, SectionHeading } from '../../components/ui';
 import { C, F } from '../../constants/theme';
+import { modeIcons, modeLabels } from '../../constants/travel-modes';
 import { useCommutes, type Commute, type TravelMode, formatTime } from '../../context/CommuteContext';
 import type { NewCommute } from '../../services/commutes';
 import { useAuth } from '../../context/AuthContext';
@@ -80,7 +81,7 @@ function CommuteForm({ initial }: { initial?: Commute }) {
   });
   const [showPicker, setShowPicker] = useState(false);
   const [buffer, setBuffer] = useState(initial?.bufferMinutes ?? 10);
-  const mode: TravelMode = initial?.travelMode ?? 'driving';
+  const [mode, setMode] = useState<TravelMode>(initial?.travelMode ?? 'driving');
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [error, setError] = useState('');
@@ -125,7 +126,8 @@ function CommuteForm({ initial }: { initial?: Commute }) {
       };
       if (initial) {
         const changes = Object.fromEntries(Object.entries(values).filter(([key, value]) =>
-          JSON.stringify(value) !== JSON.stringify(initial[key as keyof NewCommute]))) as Partial<NewCommute>;
+          JSON.stringify(value) !== JSON.stringify(key === 'days'
+            ? [...initial.days].sort((a, b) => a - b) : initial[key as keyof NewCommute]))) as Partial<NewCommute>;
         if (Object.keys(changes).length) await editCommute(initial.id, changes);
         else setFeedback({ text: 'No changes to save.', tone: 'info' });
         router.dismissTo({ pathname: '/commutes/[id]', params: { id: initial.id } });
@@ -268,12 +270,32 @@ function CommuteForm({ initial }: { initial?: Commute }) {
               </View>
             </Card>
 
+            <Card>
+              <SectionHeading title="Travel mode" subtitle="How do you travel?"
+                icon="car-outline" />
+              <View style={styles.modeRow}>
+                {(Object.keys(modeLabels) as TravelMode[]).map(option => (
+                  <Pressable key={option} accessibilityRole="button"
+                    accessibilityLabel={modeLabels[option]}
+                    accessibilityState={{ selected: mode === option }}
+                    onPress={() => setMode(option)}
+                    style={[styles.mode, mode === option && styles.modeSelected]}>
+                    <Ionicons name={modeIcons[option]} size={20}
+                      color={mode === option ? C.green : C.muted} />
+                    <Text style={[styles.modeText, mode === option && styles.modeTextSelected]}>
+                      {modeLabels[option]}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </Card>
+
             <MessageBanner message={error} />
             <PrimaryButton label={saving ? 'Saving...' : initial ? 'Save changes' : 'Save commute'}
               icon="checkmark" onPress={save}
               disabled={saving || commutesLoading || !origin || !destination} />
             <Text style={styles.previewNote}>
-              {initial ? 'Changing the route refreshes its saved estimate. Schedule and buffer changes reuse it.'
+              {initial ? 'Changing the route or travel mode refreshes its saved estimate. Schedule and buffer changes reuse it.'
                 : 'One Google Maps estimate is saved with your commute. Live traffic is not included.'}
             </Text>
           </View>

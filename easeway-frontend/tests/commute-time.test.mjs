@@ -1,8 +1,10 @@
+// These local Date fixtures are in November 2026, after Vancouver adopted UTC-7.
+process.env.TZ = 'Etc/GMT+7';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { defaultCommutes } from '../src/constants/default-commutes.ts';
 import {
-  departureMinutes, departureToday, formatTime, isInTrafficWindow, nextTrip, trafficWindowStart,
+  commuteRows, inRecommendationWindow, departureMinutes, departureToday, formatTime, isInTrafficWindow, nextTrip, stamp, trafficWindowStart,
 } from '../src/utils/commute-time.ts';
 
 test('default Work commute departs at 08:00 with Google duration and buffer', () => {
@@ -83,13 +85,13 @@ test('upcoming selection excludes passed departures and non-scheduled days', () 
 // Monday 2026-11-09 local time; the Work commute departs 08:00 with a 1183 s estimate.
 const monday = (hours, minutes = 0) => new Date(2026, 10, 9, hours, minutes);
 
-test('nextTrip returns today\'s trip until its departure minute has passed', () => {
+test('nextTrip returns today\'s trip until its arrival', () => {
   const work = defaultCommutes[0];
   const trip = nextTrip(work, monday(7, 59));
   assert.deepEqual(trip.departure, monday(8, 0));
   assert.deepEqual(trip.arrival, monday(8, 30));
   assert.deepEqual(nextTrip(work, new Date(2026, 10, 9, 8, 0, 59)).departure, monday(8, 0));
-  assert.deepEqual(nextTrip(work, monday(8, 1)).departure, new Date(2026, 10, 10, 8, 0));
+  assert.deepEqual(nextTrip(work, monday(8, 1)).departure, monday(8));
 });
 
 test('nextTrip skips non-commute days and wraps the week', () => {
@@ -123,4 +125,72 @@ test('isInTrafficWindow is only true between window start and departure', () => 
   assert.equal(isInTrafficWindow(null, 1183, monday(7, 30)), false);
   const noEstimate = { ...work, estimatedDurationSeconds: null };
   assert.equal(isInTrafficWindow(nextTrip(noEstimate, monday(7, 30)), null, monday(7, 30)), false);
+});
+
+test('refresh includes a late departure but stops at arrival and caps the lead', () => {
+  assert.equal(inRecommendationWindow(999, 1100, 950, 30), true);
+  assert.equal(inRecommendationWindow(1100, 1100, 950, 30), false);
+  assert.equal(inRecommendationWindow(0, 5000000, 4000000, 3000000), false);
+});
+
+test('Today keeps late arrivals, sorts elapsed last, and ignores old cache entries', () => {
+  const base = { ...defaultCommutes[0], days: [1], estimatedDurationSeconds: 1800 };
+  const late = { ...base, id: 'late', arrivalTime: '08:30' };
+  const elapsed = { ...base, id: 'elapsed', arrivalTime: '07:30' };
+  const other = { ...base, id: 'other', days: [2] };
+  const rows = commuteRows([elapsed, other, late], {late:{arrival_at:'2025-12-01T08:30:00-08:00'}}, monday(8,10), true, () => false);
+  assert.deepEqual(rows.map(r => r.commute.id), ['late','elapsed']);
+  assert.equal(rows[0].estimate, undefined);
+  assert.equal(commuteRows([other, late], {}, monday(8,10), true, id => id==='other')[0].active,true);
+});
+
+test('same-occurrence refresh changes home order without mutating records or applying a second buffer', () => {
+  const base = { ...defaultCommutes[0], days:[1], arrivalTime:'08:30', estimatedDurationSeconds:600, bufferMinutes:5 };
+  const a={...base,id:'a'}, b={...base,id:'b'};
+  const records=[a,b], arrival_at=monday(8,30).toISOString();
+  const rows = commuteRows(records,{b:{arrival_at,leave_at:monday(8,5).toISOString()}},monday(7),false,()=>false);
+  assert.equal(rows[0].commute.id,'b');
+  assert.equal(+rows[0].departure,+monday(8,5));
+  assert.equal(records[0].id,'a');
+});
+
+test('at 8:06 Vancouver time the 7:35 arrival is elapsed and the evening commute leads both lists', () => {
+  const now = new Date('2026-12-03T15:06:00Z');
+  const morning = { ...defaultCommutes[0], id: 'morning', days: [4], arrivalTime: '07:35' };
+  const evening = { ...morning, id: 'evening', arrivalTime: '19:20' };
+  // The overnight commute leaves earlier but its arrival is tomorrow.
+  const overnight = { ...morning, id: 'overnight', days: [5], arrivalTime: '00:15', estimatedDurationSeconds: 8 * 3600 };
+  const records = [morning, overnight, evening];
+  const today = commuteRows(records, {}, now, true, () => false);
+  assert.deepEqual(today.map(row => [row.commute.id, row.elapsed]), [['evening', false], ['morning', true]]);
+  assert.equal(today[1].trip.arrival.toISOString(), '2026-12-03T14:35:00.000Z');
+  assert.match(stamp(today[1].trip.arrival), /7:35/);
+  const all = commuteRows(records, {}, now, false, () => false);
+  assert.deepEqual(all.map(row => [row.commute.id, row.todayArrival]), [
+    ['evening', true], ['overnight', false], ['morning', false],
+  ]);
+  const atLastArrival = commuteRows(records, {}, new Date('2026-12-03T19:20:00-07:00'), true, () => false);
+  assert.ok(atLastArrival.every(row => row.elapsed));
+});
+
+test('historical Vancouver winter arrivals retain UTC-8', () => {
+  const commute = { ...defaultCommutes[0], days: [4], arrivalTime: '07:35' };
+  const trip = nextTrip(commute, new Date('2025-12-04T14:00:00Z'));
+  assert.equal(trip.arrival.toISOString(), '2025-12-04T15:35:00.000Z');
+});
+
+test('the home row uses an updated model recommendation for the same midnight arrival', () => {
+  const commute = { ...defaultCommutes[0], id: '37', days: [5], arrivalTime: '00:00', bufferMinutes: 5 };
+  const now = new Date('2026-12-03T10:00:00-07:00');
+  const arrival_at = '2026-12-04T00:00:00-07:00';
+  const previous = { commute_id: 37, arrival_at, leave_at: '2026-12-03T23:47:00-07:00',
+    google_eta_minutes: 7, predicted_minutes: 8, source: 'ratio', buffer_minutes: 5, fetchedAt: +now - 60_000 };
+  const model = { ...previous, leave_at: '2026-12-03T23:46:00-07:00',
+    predicted_minutes: 9, source: 'model', fetchedAt: +now };
+  const rows = estimate => commuteRows([commute], { 37: estimate }, now, false, () => false);
+  assert.equal(rows(previous)[0].estimate.source, 'ratio');
+  const [updated] = rows(model);
+  assert.equal(updated.estimate.source, 'model');
+  assert.equal(updated.estimate.predicted_minutes, 9);
+  assert.equal(updated.departure.toISOString(), '2026-12-04T06:46:00.000Z');
 });

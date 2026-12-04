@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ComponentProps } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -10,43 +10,20 @@ import {
 } from '../../context/CommuteContext';
 import { useAuth } from '../../context/AuthContext';
 import { ConfirmationDialog, MessageBanner } from '../../components/ui';
-import { getTrafficEstimate, type TrafficEstimate } from '../../services/maps';
+import { TripRecorder } from '../../components/TripRecorder';
+import { ApiError } from '../../services/api';
+import { readTrip } from '../../lib/trip-storage';
+import { savedEstimateLabel, sourceLabel } from '../../services/commutes';
 import {
-  departureBefore, isInTrafficWindow, nextTrip, trafficWindowStart,
+  inRecommendationWindow, nextTrip, stamp,
 } from '../../utils/commute-time';
 
-const TRAFFIC_REFRESH_MS = 5 * 60_000;
-
 type Icon = ComponentProps<typeof Ionicons>['name'];
-type TrafficResult = {
-  estimate: TrafficEstimate;
-  fetchedAt: Date;
-  tripKey: number;
-  source: 'auto' | 'developer';
-};
-
-function clock(date: Date) {
-  return formatTime(date.getHours() * 60 + date.getMinutes());
-}
-
-function dayLabel(date: Date, now: Date) {
-  const days = Math.round(
-    (new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
-      - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86_400_000,
-  );
-  if (days === 0) return 'Today';
-  if (days === 1) return 'Tomorrow';
-  return date.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
-}
-
+const REFRESH_INTERVAL_MS = 5 * 60_000;
 function duration(seconds: number) {
   const minutes = Math.ceil(seconds / 60);
   if (minutes < 60) return `${minutes} min`;
   return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
-}
-
-function distance(meters: number) {
-  return meters < 1000 ? `${meters} m` : `${(meters / 1000).toFixed(1)} km`;
 }
 
 function message(cause: unknown, fallback: string) {
@@ -63,8 +40,10 @@ export default function CommuteScreen() {
 }
 
 function SavedCommuteScreen({ id }: { id: string }) {
-  const { loadCommute, feedback, setFeedback } = useCommutes();
-  const [saved, setSaved] = useState<Commute | null>(null);
+  const { loadCommute, commutes, feedback, setFeedback } = useCommutes();
+  const { session } = useAuth();
+  const [saved, setSaved] = useState<Commute | null>(() => commutes.find(c => c.id === id) ?? null);
+  const [inaccessible, setInaccessible] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -74,9 +53,14 @@ function SavedCommuteScreen({ id }: { id: string }) {
     setLoading(true);
     setError('');
     loadCommute(id, controller.signal).then(commute => {
-      if (!controller.signal.aborted) setSaved(commute);
+      if (!controller.signal.aborted) { setSaved(commute); setInaccessible(false); }
     }).catch((cause: unknown) => {
-      if (!controller.signal.aborted) setError(message(cause, 'Could not load commute.'));
+      if (controller.signal.aborted) return;
+      if (cause instanceof ApiError && [401, 403, 404].includes(cause.status)) {
+        setInaccessible(true);
+        setSaved(null);
+      }
+      setError(message(cause, 'Could not load commute.'));
     }).finally(() => {
       if (!controller.signal.aborted) setLoading(false);
     });
@@ -108,15 +92,17 @@ function SavedCommuteScreen({ id }: { id: string }) {
       {feedback && <View style={styles.feedback}>
         <MessageBanner compact message={feedback.text} tone={feedback.tone} onDismiss={() => setFeedback(null)} />
       </View>}
-      {loading ? <Text style={[styles.note, styles.content]}>Loading commute...</Text>
-        : error ? <View style={styles.content}>
+      {error && <View style={styles.content}>
           <MessageBanner message={error} />
           <Pressable accessibilityRole="button" onPress={() => setAttempt(current => current + 1)}>
             <Text style={styles.backText}>Retry</Text>
           </Pressable>
-        </View> : commute ? <>
+        </View>}
+      {loading ? <Text style={[styles.note, styles.content]}>Loading commute...</Text> : commute ? <>
           <CommuteDetails key={JSON.stringify(commute)} commute={commute} />
-        </> : <Text style={[styles.note, styles.content]}>This commute could not be found.</Text>}
+        </> : session && !inaccessible && readTrip(session.user.id, id)
+          ? <TripRecorder user={session.user.id} id={id} canSubmit={false} />
+          : !error && <Text style={[styles.note, styles.content]}>This commute could not be found.</Text>}
       <ConfirmationDialog visible={confirmEdit} title="Edit commute?"
         description={`Edit “${commute?.name ?? 'this commute'}”? Your changes will only be saved when you select Save changes.`}
         confirmLabel="Continue editing" destructive={false} busy={false}
@@ -131,119 +117,90 @@ function SavedCommuteScreen({ id }: { id: string }) {
 
 function CommuteDetails({ commute }: { commute: Commute }) {
   const [now, setNow] = useState(() => new Date());
-  const [traffic, setTraffic] = useState<TrafficResult | null>(null);
-  const [trafficLoading, setTrafficLoading] = useState(false);
-  const [trafficError, setTrafficError] = useState('');
-
+  const { session } = useAuth();
+  const { estimates, refreshEstimate } = useCommutes();
+  const [error, setError] = useState('');
+  const [foreground, setForeground] = useState(AppState.currentState !== 'background' && AppState.currentState !== 'inactive');
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 30_000);
-    return () => clearInterval(timer);
+    const subscription = AppState.addEventListener('change', state => setForeground(state === 'active'));
+    return () => subscription.remove();
   }, []);
-
-  const staticSeconds = commute.estimatedDurationSeconds;
-  const supportsTraffic = commute.travelMode === 'driving';
+  useFocusEffect(useCallback(() => {
+    if (!foreground) return;
+    setNow(new Date());
+    const timer = setInterval(() => setNow(new Date()), 15000);
+    return () => clearInterval(timer);
+  }, [foreground]));
   const trip = nextTrip(commute, now);
-  const tripKey = trip?.arrival.getTime() ?? null;
-  const inWindow = supportsTraffic && isInTrafficWindow(trip, staticSeconds, now);
-
-  const fetchTraffic = async (source: TrafficResult['source'], signal?: AbortSignal) => {
-    if (tripKey === null) return;
-    setTrafficLoading(true);
-    setTrafficError('');
-    try {
-      const estimate = await getTrafficEstimate(commute, signal);
-      if (!signal?.aborted) setTraffic({ estimate, fetchedAt: new Date(), tripKey, source });
-    } catch (cause) {
-      if (!signal?.aborted) setTrafficError(message(cause, 'Could not get a traffic estimate.'));
-    } finally {
-      setTrafficLoading(false);
-    }
-  };
-
-  // Only poll Google's traffic-aware estimate inside the pre-departure window.
-  useEffect(() => {
-    if (!inWindow || tripKey === null) return;
-    const controller = new AbortController();
+  const occurrence = trip?.arrival.getTime();
+  const baseline = trip?.departure?.getTime();
+  const cached = estimates[commute.id];
+  const estimate = cached && Date.parse(cached.arrival_at) === occurrence ? cached : undefined;
+  useFocusEffect(useCallback(() => {
+    if (!foreground || occurrence === undefined) return;
+    const ctl = new AbortController();
+    setError('');
     let timer: ReturnType<typeof setTimeout>;
-    const poll = () => {
-      void fetchTraffic('auto', controller.signal);
-      timer = setTimeout(poll, TRAFFIC_REFRESH_MS);
+    // Revalidate on focus. The cached result can stay visible while this request runs.
+    let lastAttempt = 0;
+    let leave = baseline;
+    let travelMs = (commute.estimatedDurationSeconds ?? 0) * 1000;
+    const tick = async () => {
+      const time = Date.now();
+      if (time >= occurrence || ctl.signal.aborted) return;
+      if (!lastAttempt || (leave !== undefined && time - lastAttempt >= REFRESH_INTERVAL_MS
+        && inRecommendationWindow(time, occurrence, leave, travelMs))) {
+        lastAttempt = time;
+        try {
+          const result = await refreshEstimate(commute.id, ctl.signal);
+          leave = Date.parse(result.leave_at);
+          travelMs = result.google_eta_minutes * 60000;
+          if (!ctl.signal.aborted) setError('');
+        } catch {
+          if (!ctl.signal.aborted) setError('Recommendation update failed. Showing the last available estimate.');
+        }
+      }
+      if (!ctl.signal.aborted) timer = setTimeout(tick, 15000);
     };
-    timer = setTimeout(poll, 0);
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-    // fetchTraffic is recreated each render; the window and trip determine polling.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inWindow, tripKey, commute]);
-
-  const current = traffic?.tripKey === tripKey ? traffic : null;
-  const durationSeconds = current?.estimate.durationSeconds ?? staticSeconds;
-  const trafficAware = current !== null;
-  const departure = trip && durationSeconds !== null
-    ? departureBefore(trip.arrival, durationSeconds, commute.bufferMinutes) : null;
-  const behindMinutes = departure ? Math.floor((now.getTime() - departure.getTime()) / 60_000) : 0;
-  const windowStart = trip?.departure && staticSeconds !== null
-    ? trafficWindowStart(trip.departure, staticSeconds) : null;
-
-  let trafficStatus: string;
-  if (!supportsTraffic) {
-    trafficStatus = `Live traffic only applies to driving. Showing Google's ${modeLabels[commute.travelMode].toLowerCase()} estimate without traffic.`;
-  } else if (current) {
-    const delta = Math.ceil(current.estimate.durationSeconds / 60)
-      - Math.ceil(current.estimate.staticDurationSeconds / 60);
-    trafficStatus = `Live traffic as of ${clock(current.fetchedAt)}`
-      + (current.source === 'developer' ? ' (developer tool)' : '')
-      + `: ${delta === 0 ? 'no delay' : `${Math.abs(delta)} min ${delta > 0 ? 'slower' : 'faster'}`} than without traffic.`
-      + (inWindow ? ' Refreshes every 5 min until departure.' : '');
-  } else if (inWindow) {
-    trafficStatus = trafficLoading ? 'Checking live traffic...' : 'Live traffic estimate unavailable; showing estimate without traffic.';
-  } else if (windowStart && trip) {
-    trafficStatus = `Estimate without traffic. Live traffic checks start ${dayLabel(windowStart, now).toLowerCase()} at ${clock(windowStart)}.`;
-  } else {
-    trafficStatus = 'No saved estimate without traffic, so live traffic checks cannot be scheduled.';
-  }
+    timer = setTimeout(tick, 0);
+    return () => { ctl.abort(); clearTimeout(timer); };
+  }, [foreground, commute.id, commute.estimatedDurationSeconds, baseline, occurrence, refreshEstimate]));
+  const departure = estimate ? new Date(estimate.leave_at) : trip?.departure;
+  const staticSeconds = commute.estimatedDurationSeconds;
+  const driving = commute.travelMode === 'driving';
+  const personalized = estimate && estimate.source !== 'google';
+  const leavingNow = departure && departure <= now;
+  const googleDuration = estimate ? `${estimate.google_eta_minutes} min`
+    : error || !trip ? 'Unavailable' : 'Checking…';
 
   return (
     <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
       <Text style={styles.eyebrow}>COMMUTE</Text>
       <Text style={styles.title}>{commute.name}</Text>
       <View style={styles.hero}>
-        <View style={styles.heroRow}>
-          <Text style={styles.label}>RECOMMENDED DEPARTURE</Text>
-          <Badge trafficAware={trafficAware} />
-        </View>
-        {departure && trip ? (
-          <>
-            <Text style={styles.leaveTime}>
-              {behindMinutes > 0 ? 'Leave now' : clock(departure)}
-            </Text>
-            <Text style={styles.sub}>
-              {behindMinutes > 0
-                ? `Recommended departure was ${clock(departure)} (${behindMinutes} min ago)`
-                : dayLabel(departure, now)}
-              {` · arrive ${dayLabel(trip.arrival, now).toLowerCase()} by ${clock(trip.arrival)}`}
-            </Text>
-          </>
-        ) : (
-          <Text style={styles.sub}>
-            {trip ? 'No travel estimate is available for this commute.' : 'No upcoming trips scheduled.'}
-          </Text>
-        )}
-
-        <View style={styles.divider} />
-        <View style={styles.heroRow}>
-          <Text style={styles.label}>ESTIMATED DURATION</Text>
-          <Badge trafficAware={trafficAware} />
-        </View>
-        <Text style={styles.duration}>
-          {durationSeconds === null ? 'Unavailable' : duration(durationSeconds)}
-        </Text>
-        <Text style={styles.sub}>{trafficStatus}</Text>
-        <MessageBanner message={trafficError} />
+        <Text style={styles.label}>RECOMMENDED DEPARTURE</Text>
+        <Text style={styles.leaveTime}>{departure ? (leavingNow ? 'Leave now' : stamp(departure)) : 'Unavailable'}</Text>
+        {leavingNow && <Text style={styles.sub}>Recommended at {stamp(departure)}</Text>}
+        {departure && <Text style={styles.source}>{estimate ? sourceLabel[estimate.source] : savedEstimateLabel}</Text>}
+        <MessageBanner message={error} />
       </View>
 
+      <View style={styles.grid}>
+        <Stat icon="flag-outline" label="Arrive by"
+          value={trip ? stamp(trip.arrival) : formatTime(toMinutes(commute.arrivalTime))}
+          detail="Vancouver time" />
+        <Stat icon="hourglass-outline" label="Arrival buffer"
+          value={`${estimate?.buffer_minutes ?? commute.bufferMinutes} min`} />
+        <Stat icon="speedometer-outline" label={driving ? 'Google ETA with traffic' : 'Google route duration'}
+          value={googleDuration} detail={estimate ? `Updated ${stamp(new Date(estimate.fetchedAt))}` : undefined} />
+        <Stat icon="time-outline" label="Saved baseline"
+          value={staticSeconds === null ? 'Unavailable' : duration(staticSeconds)}
+          detail={driving ? 'Without traffic' : undefined} />
+        {personalized && <Stat icon="trending-up-outline" label="Predicted travel time"
+          value={`${estimate.predicted_minutes} min`} detail={sourceLabel[estimate.source]} />}
+      </View>
+
+      {session && <TripRecorder user={session.user.id} id={commute.id} commute={commute} />}
       <View style={styles.route}>
         <View style={styles.routeRail}>
           <View style={[styles.routeDot, { backgroundColor: C.green }]} />
@@ -264,70 +221,19 @@ function CommuteDetails({ commute }: { commute: Commute }) {
 
       <View style={styles.grid}>
         <Stat icon={modeIcons[commute.travelMode]} label="Travel mode" value={modeLabels[commute.travelMode]} />
-        <Stat icon="hourglass-outline" label="Time buffer" value={`${commute.bufferMinutes} min`} />
-        <Stat icon="flag-outline" label="Arrive by" value={formatTime(toMinutes(commute.arrivalTime))} />
-        <Stat icon="calendar-outline" label="Days" value={formatDays(commute.days)} />
-        <Stat
-          icon="speedometer-outline" label="No-traffic estimate"
-          value={staticSeconds === null ? 'Unavailable' : duration(staticSeconds)}
-        />
-        {current && (
-          <Stat icon="resize-outline" label="Distance" value={distance(current.estimate.distanceMeters)} />
-        )}
+        <Stat icon="calendar-outline" label="Repeats" value={formatDays(commute.days)} />
       </View>
-
-      {/* TEMPORARY DEVELOPER TOOL: remove before release. */}
-      <View style={styles.devBox}>
-        <View style={styles.heroRow}>
-          <Ionicons name="construct-outline" size={15} color={C.amber} />
-          <Text style={styles.devLabel}>TEMPORARY DEVELOPER TOOL</Text>
-        </View>
-        <Text style={styles.devText}>
-          Fetches a traffic-aware estimate now, ignoring the pre-departure window.
-        </Text>
-        <Pressable
-          accessibilityRole="button"
-          disabled={trafficLoading || !supportsTraffic || tripKey === null}
-          onPress={() => void fetchTraffic('developer')}
-          style={({ pressed }) => [styles.devButton, {
-            opacity: trafficLoading || !supportsTraffic || tripKey === null ? 0.5 : pressed ? 0.8 : 1,
-          }]}
-        >
-          <Text style={styles.devButtonText}>
-            {trafficLoading ? 'Getting traffic...' : 'Get traffic aware duration'}
-          </Text>
-        </Pressable>
-        {!supportsTraffic && <Text style={styles.devText}>Only available for driving commutes.</Text>}
-      </View>
-
-      <Text style={styles.footnote}>
-        Departure = arrival time − estimated duration − {commute.bufferMinutes} min buffer.
-        Durations are rounded up to the minute. Estimates by Google Maps.
-      </Text>
     </ScrollView>
   );
 }
 
-function Badge({ trafficAware }: { trafficAware: boolean }) {
-  return (
-    <View style={[styles.badge, trafficAware ? styles.badgeLive : styles.badgeStatic]}>
-      <Ionicons
-        name={trafficAware ? 'pulse' : 'remove-circle-outline'} size={11}
-        color={trafficAware ? C.green : C.muted}
-      />
-      <Text style={[styles.badgeText, { color: trafficAware ? C.green : C.muted }]}>
-        {trafficAware ? 'Traffic-aware' : 'Without traffic'}
-      </Text>
-    </View>
-  );
-}
-
-function Stat({ icon, label, value }: { icon: Icon; label: string; value: string }) {
+function Stat({ icon, label, value, detail }: { icon: Icon; label: string; value: string; detail?: string }) {
   return (
     <View style={styles.stat}>
       <Ionicons name={icon} size={16} color={C.blueLight} />
       <Text style={styles.statLabel}>{label.toUpperCase()}</Text>
       <Text style={styles.statValue}>{value}</Text>
+      {detail && <Text style={styles.statDetail}>{detail}</Text>}
     </View>
   );
 }
@@ -362,38 +268,17 @@ const styles = StyleSheet.create({
     marginTop: 16, borderRadius: 16, padding: 16, borderWidth: 1,
     borderColor: 'rgba(123,237,141,0.14)', backgroundColor: 'rgba(123,237,141,0.05)',
   },
-  heroRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   label: { fontFamily: F.bold, color: '#8FADD2', fontSize: 9, letterSpacing: 0.9 },
   leaveTime: { fontFamily: F.display, color: C.green, fontSize: 32, marginTop: 4 },
-  duration: { fontFamily: F.display, color: C.text, fontSize: 26, marginTop: 4 },
-  sub: { fontFamily: F.regular, fontSize: 11, color: '#89A0C2', marginTop: 4 },
-  error: { fontFamily: F.regular, fontSize: 11, color: C.red, marginTop: 6 },
-  divider: { height: 1, backgroundColor: C.line, marginVertical: 14 },
-  badge: {
-    flexDirection: 'row', alignItems: 'center', gap: 4,
-    paddingHorizontal: 8, paddingVertical: 4, borderRadius: 20,
-  },
-  badgeLive: { backgroundColor: 'rgba(123,237,141,0.12)' },
-  badgeStatic: { backgroundColor: 'rgba(141,154,173,0.12)' },
-  badgeText: { fontFamily: F.bold, fontSize: 9 },
+  sub: { fontFamily: F.regular, fontSize: 12, color: '#89A0C2', marginTop: 4 },
+  source: { fontFamily: F.medium, fontSize: 13, color: C.text, marginTop: 8 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 16 },
   stat: {
     flexGrow: 1, flexBasis: '45%', borderRadius: 13, padding: 12, gap: 4,
     borderWidth: 1, borderColor: C.line, backgroundColor: C.card,
   },
   statLabel: { fontFamily: F.bold, color: '#8FADD2', fontSize: 9, letterSpacing: 0.8, marginTop: 2 },
-  statValue: { fontFamily: F.semibold, color: C.text, fontSize: 14 },
-  devBox: {
-    marginTop: 18, borderRadius: 13, padding: 14, gap: 8, borderWidth: 1,
-    borderStyle: 'dashed', borderColor: C.amber, backgroundColor: 'rgba(245,185,77,0.06)',
-  },
-  devLabel: { flex: 1, fontFamily: F.bold, color: C.amber, fontSize: 10, letterSpacing: 0.9 },
-  devText: { fontFamily: F.regular, color: C.muted, fontSize: 11 },
-  devButton: {
-    height: 40, borderRadius: 10, alignItems: 'center', justifyContent: 'center',
-    backgroundColor: C.amber,
-  },
-  devButtonText: { fontFamily: F.bold, color: C.greenText, fontSize: 13 },
+  statValue: { fontFamily: F.semibold, color: C.text, fontSize: 16 },
+  statDetail: { fontFamily: F.regular, color: C.muted, fontSize: 11, lineHeight: 15 },
   note: { fontFamily: F.regular, fontSize: 11, color: C.muted, textAlign: 'center' },
-  footnote: { color: C.muted, fontFamily: F.regular, fontSize: 10, textAlign: 'center', marginTop: 16 },
 });
