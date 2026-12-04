@@ -27,7 +27,7 @@ jobs:
       - run: npm test
 
   backend-tests:
-    name: Backend unit tests
+    name: Backend unit and functional tests
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -40,7 +40,8 @@ jobs:
           cache: pip
           cache-dependency-path: easeway-backend/requirements.txt
       - run: python -m pip install -r requirements.txt
-      - run: python -m unittest discover -s tests -v
+      - run: python -m unittest discover -s tests -t . -v
+      - run: python -m unittest discover -s tests_functional -v
 
   backend-coverage:
     name: Backend coverage reports
@@ -56,7 +57,8 @@ jobs:
           cache: pip
           cache-dependency-path: easeway-backend/requirements.txt
       - run: python -m pip install -r requirements.txt coverage
-      - run: python -m coverage run --source=app -m unittest discover -s tests -v
+      - run: python -m coverage run --source=app -m unittest discover -s tests -t . -v
+      - run: python -m coverage run --append --source=app -m unittest discover -s tests_functional -v
       - name: Generate coverage reports
         run: |
           python -m coverage report -m

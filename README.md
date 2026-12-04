@@ -92,5 +92,6 @@ the QR code with a phone.
   LAN IP.
 - After pulling, rerun `pip install -r requirements.txt` and `npm install` if
   the dependency files changed.
-- Tests: `python -m unittest discover -s tests -v` in `easeway-backend/`, and
-  `npm test` in `easeway-frontend/`.
+- Tests: in `easeway-backend/`, `python -m unittest discover -s tests -t . -v`
+  (unit) and `python -m unittest discover -s tests_functional -v` (functional);
+  in `easeway-frontend/`, `npm test`.
