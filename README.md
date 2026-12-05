@@ -26,8 +26,8 @@ People commuting to work or school often need to check traffic manually and calc
 ## Requirements
 
 - Python 3.12 and Node.js 24 with npm (recommended versions used in CI).
-- A configured Supabase project with email/password authentication and the application's database tables.
-- A Google Maps API key with billing, **Routes API** and **Places API (New)** enabled.
+- A Supabase account, and a configured Supabase project with email/password authentication and the application's database tables.
+- A Google Maps API Demo key, or a billable Google Maps API key with **Routes API** and **Places API** enabled.
 - Internet access.
 
 No team credentials, service accounts, database access or demo accounts are provided. Create your own service projects and use your own credentials below. The new database starts empty.
