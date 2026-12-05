@@ -58,7 +58,7 @@ Never commit environment files or private service credentials.
 
 ### Backend: `easeway-backend/.env`
 
-Copy `.env.example` to `.env` and replace **all** example values with your own project values, including any existing team project URL, key and pooler hostname.
+Copy `.env.example` to `.env` and replace every `YOUR_...` placeholder with your own project values.
 
 | Variable | Required | Description |
 | --- | --- | --- |
@@ -278,13 +278,14 @@ Run from the respective directories:
 
 ```bash
 # easeway-backend (virtual environment activated)
-python -m unittest discover -s tests -v
+python -m unittest discover -s tests -t . -v          # unit tests
+python -m unittest discover -s tests_functional -v    # functional (endpoint) tests
 
 # easeway-frontend
 npm test
 ```
 
-Backend tests include endpoint-level checks using mocked dependencies. GitHub Actions runs the suites on pull requests into `development` and manual dispatch, and uploads backend coverage. Manual notification testing uses live services and is separate from CI.
+Keep `-t .` on the unit test command: it loads `tests/__init__.py`, which sets fake settings so the tests never read your real `.env`. Functional tests send requests to the API endpoints with Google, Supabase and the database mocked. GitHub Actions runs the suites on pull requests into `development` and manual dispatch, and uploads backend coverage. Manual notification testing uses live services and is separate from CI.
 
 ## Known Limitations
 
