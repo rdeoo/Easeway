@@ -285,7 +285,7 @@ python -m unittest discover -s tests_functional -v    # functional (endpoint) te
 npm test
 ```
 
-Keep `-t .` on the unit test command: it loads `tests/__init__.py`, which sets fake settings so the tests never read your real `.env`. Functional tests send requests to the API endpoints with Google, Supabase and the database mocked. GitHub Actions runs the suites on pull requests into `development` and manual dispatch, and uploads backend coverage. Manual notification testing uses live services and is separate from CI.
+Keep `-t .` on the unit test command: it loads `tests/__init__.py`, which sets fake settings so the tests never read your real `.env`. Functional tests send requests to the API endpoints with Google, Supabase and the database mocked. GitHub Actions runs the suites on pull requests into `development` or `main`, on pushes to `main` and on manual dispatch, and uploads backend coverage. Manual notification testing uses live services and is separate from CI.
 
 ## Known Limitations
 
